@@ -427,7 +427,9 @@ V.panel = async (metrica) => {
   anchos();
 };
 
-V.agentes = async () => {
+const AVISO_GMAIL = { ok: 'Gmail conectado', cancelado: 'Conexión con Gmail cancelada', estado_invalido: 'La conexión expiró; inténtalo de nuevo', sin_token: 'Google no entregó acceso permanente; vuelve a conectar', cuenta_no_permitida: 'Solo se puede conectar agutierrez@onecard.mx' };
+V.agentes = async (_, qs) => {
+  const gq = new URLSearchParams(qs || '').get('gmail'); if (gq) { aviso(AVISO_GMAIL[gq] || `Gmail: ${gq}`); history.replaceState(null, '', '#agentes'); }
   const [d, g] = await Promise.all([api('/agentes'), api('/gmail/estado').catch(() => ({ configurado: false, conectado: false }))]);
   const NOM = { prospeccion_diaria: 'Prospección diaria Travex', radar_competencia: 'Radar de competencia Travex', apollo_check: 'Apollo', buzon_check: 'Buzón corporativo', importacion: 'Importación', importacion_apollo: 'Importación de Apollo' };
   const ag = {}; for (const e of d.ejecuciones) (ag[e.agente] ||= []).push(e);
@@ -438,7 +440,7 @@ V.agentes = async () => {
     <div class="tarjeta borde ${g.conectado ? 'verde' : 'teal'}"><p class="titulo-sec">Gmail</p>
       <b>${g.conectado ? esc(g.cuenta || 'Conectado') : g.configurado ? 'Sin conectar' : 'Pendiente de configurar'}</b>
       <div class="sub">${g.conectado ? `Conectado ${fecha(g.conectado_en)} · enviados hoy ${g.enviados_hoy ?? 0} de ${g.limite_diario ?? '—'}` : esc(d.ajustes.buzon || 'agutierrez@onecard.mx')}</div>
-      <div class="fila mt8">${g.configurado && !g.conectado ? '<a class="btn btn-pri btn-chico" href="/api/gmail/conectar">Conectar Gmail</a>' : ''}${g.conectado ? '<button type="button" class="btn-chico" id="gmail-off">Desconectar</button>' : ''}</div></div>
+      <div class="fila mt8">${g.configurado && (!g.conectado || g.reconectar) ? `<a class="btn btn-pri btn-chico" href="/api/gmail/conectar">${g.reconectar ? 'Reconectar Gmail' : 'Conectar Gmail'}</a>` : ''}${g.conectado ? '<button type="button" class="btn-chico" id="gmail-off">Desconectar</button>' : ''}</div></div>
     <div class="tarjeta borde ${d.ingesta_configurada ? 'verde' : 'ambar'}"><p class="titulo-sec">Ingesta de agentes</p><b>${d.ingesta_configurada ? 'Token configurado' : 'Sin token'}</b><div class="sub">${d.ingesta_configurada ? 'Los agentes pueden escribir en la plataforma' : 'Los agentes aún no pueden escribir aquí'}</div></div>
   </div>
   ${Object.entries(ag).map(([k, l]) => { const ok = l.find((e) => e.estado === 'ok' || e.estado === 'parcial'); return `<h2 class="titulo-sec">${esc(NOM[k] || k)}</h2>
@@ -519,6 +521,7 @@ async function router() {
     if (v === 'correos') await V.correos(qs || '');
     else if (v === 'hallazgos') await V.hallazgos(qs || '');
     else if (v === 'cuenta') await V.cuenta(Number(arg));
+    else if (v === 'agentes') await V.agentes(arg, qs);
     else if (V[v]) await V[v](arg);
     else await V.inicio();
   } catch (e) { vista.innerHTML = `<p class="vacio">No se pudo cargar: ${esc(e.message)}</p>`; }
