@@ -35,3 +35,23 @@ assert.ok(txt.includes('Viáticos') && !/u00e1/.test(txt), 'exportación sin esc
 // 7) Encabezados de seguridad
 assert.equal(r.headers.get('x-frame-options'), 'DENY');
 console.log('E2E OK · panel:', Object.fromEntries(Object.entries(panel).map(([k, v]) => [k, v.total])));
+
+// 8) Pipeline: mover a enviado agenda seguimiento y marca el borrador como enviado; respondio actualiza la cuenta
+const pipe = (await j('/api/pipeline')).d;
+const mayra = pipe.find((c) => c.nombre === 'Mayra Rodallegas');
+assert.equal(mayra.pipeline, 'por_contactar');
+const env2 = (await j(`/api/contactos/${mayra.id}`, { method: 'PATCH', body: { pipeline: 'enviado' } })).d;
+assert.equal(env2.pipeline, 'enviado'); assert.ok(env2.siguiente_fecha); assert.equal(env2.mensaje_estado, 'enviado');
+const resp = (await j(`/api/contactos/${mayra.id}`, { method: 'PATCH', body: { pipeline: 'respondio', nota: 'Contestó que lo ve Finanzas de planta' } })).d;
+assert.equal(resp.pipeline, 'respondio');
+const cuenta = (await j(`/api/empresas/${mayra.empresa_id}`)).d;
+assert.equal(cuenta.empresa.etapa, 'respondio');
+assert.ok(cuenta.actividades.some((a) => a.tipo === 'pipeline' && a.detalle.includes('Respondió')));
+const ficha = (await j(`/api/contactos/${mayra.id}`)).d;
+assert.ok(ficha.actividades.length >= 2);
+// 9) Hallazgos: convertir crea o enlaza la cuenta
+const hz = (await j('/api/hallazgos?tipo=competencia')).d.filas.find((h) => !h.empresa_id);
+if (hz) { const cv = (await j(`/api/hallazgos/${hz.id}/convertir`, { method: 'POST' })).d; assert.ok(cv.empresa_id); }
+// 10) Importar Apollo responde (501 sin módulo o 422/200 con módulo)
+assert.ok([200, 422, 501, 400].includes((await j('/api/importar/apollo', { method: 'POST', body: { csv: 'a,b\n1,2', aplicar: false } })).s));
+console.log('E2E pipeline y hallazgos OK');

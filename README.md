@@ -4,7 +4,7 @@ Herramienta diaria de Alejandro Gutiérrez (Onecard / Travex) para encontrar a q
 
 ## Stack
 - **Cloudflare Workers** (API + interfaz estática, sin framework) · **D1** (SQLite) · **Cloudflare Access** (inicio de sesión).
-- Interfaz en español, escritorio y móvil: Hoy, Correos y borradores, Cuentas, Panel comercial, Agentes e integraciones.
+- Interfaz en español, escritorio y móvil, con el estilo de PreBorder y la marca One Card: Inicio, Pipeline, Correos, Cuentas, Hallazgos, Panel, Agentes e Importar.
 
 ## Acceso
 1. Cloudflare Access protege toda la URL: solo `agutierrez@onecard.mx` puede entrar (código de un solo uso por correo).
@@ -18,6 +18,11 @@ Herramienta diaria de Alejandro Gutiérrez (Onecard / Travex) para encontrar a q
 - Estados de mensaje: borrador · enviado · respuesta humana · respuesta automática · rebote · reunión · baja. Respuesta, rebote y baja pasan a revisión y detienen seguimientos.
 - **Listo para contactar** (vista `v_listos`): nombre y cargo, relación con México, correo verificado por Apollo o publicado por la empresa con fuente, borrador personalizado, próxima acción, sin rebote ni baja, aún no contactado.
 - UTF-8 de punta a punta: la API repara `Viu00e1ticos`, `á`, `\n` literales y mojibake (`ViÃ¡ticos`) al recibir datos, y reporta el texto sospechoso como incidencia del agente. La exportación sale en JSON UTF-8 sin escapes.
+
+## Pipeline y hallazgos
+- `contactos.pipeline`: investigar → por contactar → correo enviado → respondió → seguimiento → reunión → ganado (más descartado, rebote y baja). Al mover a «enviado» el borrador pasa a enviado y se agenda seguimiento a 3 días hábiles; rebote y baja actualizan el contacto y detienen seguimientos. Cada movimiento queda en el historial.
+- `hallazgos`: lo que encuentran los agentes cada día, separado en `cliente_nuevo` y `competencia`, con evidencia (alta, media, indicio, histórico) y fuente. Un hallazgo se convierte en cuenta con un clic. Los agentes los envían en `POST /api/ingesta` dentro de `"hallazgos": [{"tipo","empresa","titulo","detalle","sector","competidor","evidencia","fuente_url","fuente"}]`.
+- Ganchos de correo (migración 0003): `mensajes.envio_estado`, `canal`, `direccion`, `gmail_message_id`, `gmail_thread_id`, `paso_secuencia`, `aprobado_en`, `aprobado_por`, `programado_para`, `error_envio` y la tabla `eventos_correo`.
 
 ## Respaldos
 - `GET /api/exportar` (botón en Agentes) descarga todo en JSON.

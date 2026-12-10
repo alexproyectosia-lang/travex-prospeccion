@@ -4,25 +4,41 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>Travex · Prospección</title>
+<meta name="theme-color" content="#0f2350">
+<title>Travex · One Card</title>
+<link rel="icon" href="/favicon.png">
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-<header class="barra">
-  <div class="marca">Travex <span>prospección</span></div>
+<aside class="lateral" id="lateral">
+  <a class="logo" href="#inicio"><img src="/logo-onecard-navy.png" alt="One Card"><span>Travex</span></a>
   <nav id="nav">
-    <a href="#hoy" data-v="hoy">Hoy</a>
-    <a href="#correos" data-v="correos">Correos</a>
-    <a href="#cuentas" data-v="cuentas">Cuentas</a>
-    <a href="#panel" data-v="panel">Panel</a>
-    <a href="#agentes" data-v="agentes">Agentes</a>
+    <a href="#inicio" data-v="inicio"><i class="ic ic-casa"></i>Inicio</a>
+    <a href="#pipeline" data-v="pipeline"><i class="ic ic-columnas"></i>Pipeline</a>
+    <a href="#correos" data-v="correos"><i class="ic ic-sobre"></i>Correos</a>
+    <a href="#cuentas" data-v="cuentas"><i class="ic ic-edificio"></i>Cuentas</a>
+    <a href="#hallazgos" data-v="hallazgos"><i class="ic ic-radar"></i>Hallazgos</a>
+    <a href="#panel" data-v="panel"><i class="ic ic-grafica"></i>Panel</a>
+    <a href="#agentes" data-v="agentes"><i class="ic ic-robot"></i>Agentes</a>
+    <a href="#importar" data-v="importar"><i class="ic ic-subir"></i>Importar</a>
   </nav>
-  <div id="yo" class="yo"></div>
-</header>
-<main id="vista" aria-live="polite"><p class="cargando">Cargando…</p></main>
-<dialog id="dlg">
-  <form method="dialog" id="dlg-form"></form>
-</dialog>
+  <div class="lateral-pie">
+    <div class="apariencia"><span>Apariencia</span><button id="tema" type="button">Oscuro</button></div>
+    <a href="/api/exportar"><i class="ic ic-bajar"></i>Respaldo</a>
+  </div>
+</aside>
+<div class="contenido">
+  <header class="superior">
+    <button class="menu" id="menu" type="button" aria-label="Menú">☰</button>
+    <div class="migas"><span>Travex</span><span class="sep">/</span><strong id="miga">Inicio</strong></div>
+    <div class="buscador"><input type="search" id="buscar" placeholder="Buscar empresa, persona, correo o hallazgo…" autocomplete="off"><div id="resultados" class="resultados" hidden></div></div>
+    <div class="avatar" id="avatar" title="">A</div>
+  </header>
+  <main id="vista" aria-live="polite"><p class="cargando">Cargando…</p></main>
+</div>
+<div class="velo" id="velo" hidden></div>
+<aside class="cajon" id="cajon" aria-hidden="true"></aside>
+<dialog id="dlg"><form method="dialog" id="dlg-form"></form></dialog>
 <div id="aviso" role="status"></div>
 <script src="/app.js" type="module"></script>
 </body>

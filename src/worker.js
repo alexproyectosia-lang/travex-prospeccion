@@ -1,5 +1,6 @@
 // Travex · Worker principal: autenticación, API y archivos estáticos.
 import { autenticar, autenticarAgente } from './auth.js';
+import { importarApollo } from './importar-apollo.js';
 import { repararObjeto, repararTexto, textoSospechoso } from './texto.js';
 
 const JSON_HDR = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -15,6 +16,8 @@ const error = (msg, status = 400) => json({ error: msg }, status);
 
 const ESTADOS_MENSAJE = ['borrador', 'enviado', 'respuesta_humana', 'respuesta_automatica', 'rebote', 'reunion', 'baja'];
 const ESTADOS_EMAIL = ['apollo_verificado', 'publicado_empresa', 'sin_verificar', 'rebote', 'buzon_generico', 'formulario', 'sin_correo'];
+const PIPELINE = ['investigar', 'por_contactar', 'enviado', 'respondio', 'seguimiento', 'reunion', 'ganado', 'descartado', 'rebote', 'baja'];
+const ESTADOS_HALLAZGO = ['nuevo', 'revisado', 'convertido', 'descartado'];
 const ETAPAS = ['investigacion', 'listo', 'contactado', 'respondio', 'reunion', 'propuesta', 'ganado', 'perdido', 'pausa'];
 
 async function todos(db, sql, ...args) { return (await db.prepare(sql).bind(...args).all()).results; }
@@ -43,7 +46,13 @@ async function hoy(db) {
   const revision = await todos(db, `${SQL_MENSAJES} WHERE m.requiere_revision = 1 ORDER BY m.actualizado DESC`);
   const decisiones = await todos(db, `SELECT id, nombre AS empresa, siguiente_accion, notas FROM empresas WHERE etapa = 'pausa' AND (siguiente_accion LIKE 'Alex%' OR nombre = 'Sin empresa asignada')`);
   const ultima = await todos(db, `SELECT agente, MAX(inicio) AS inicio, estado FROM ejecuciones GROUP BY agente`);
-  return { listos, respuestas, vencidos, revision, decisiones, agentes: ultima };
+  const hoyF = new Date().toISOString().slice(0, 10);
+  const pendientes = await todos(db, `${SQL_PIPELINE} WHERE c.siguiente_fecha IS NOT NULL AND c.siguiente_fecha <= ? AND c.pipeline NOT IN ('baja','descartado','rebote','ganado') ORDER BY c.siguiente_fecha, c.prioridad DESC`, hoyF);
+  const embudo = await todos(db, `SELECT pipeline, COUNT(*) AS n FROM contactos WHERE nombre IS NOT NULL GROUP BY pipeline`);
+  const hallazgosHoy = await uno(db, `SELECT MAX(fecha) AS fecha, SUM(estado='nuevo') AS sin_revisar FROM hallazgos WHERE fecha = (SELECT MAX(fecha) FROM hallazgos)`);
+  const hallazgosTot = await uno(db, `SELECT COUNT(*) AS n, SUM(tipo='cliente_nuevo') AS clientes, SUM(tipo='competencia') AS competencia FROM hallazgos WHERE fecha = ?`, hallazgosHoy?.fecha || hoyF);
+  const siguiente = (await todos(db, `${SQL_PIPELINE} WHERE c.pipeline = 'por_contactar' AND c.baja = 0 ORDER BY listo DESC, c.prioridad DESC LIMIT 1`))[0] || null;
+  return { listos, respuestas, vencidos, revision, decisiones, agentes: ultima, pendientes, embudo, hallazgos: { ...hallazgosHoy, ...hallazgosTot }, siguiente };
 }
 
 // Panel: cada métrica tiene su lista explicativa
@@ -74,6 +83,50 @@ async function panel(db) {
   return out;
 }
 
+function diasHabiles(n, desde = new Date()) {
+  const d = new Date(desde);
+  while (n > 0) { d.setUTCDate(d.getUTCDate() + 1); const w = d.getUTCDay(); if (w !== 0 && w !== 6) n--; }
+  return d.toISOString().slice(0, 10);
+}
+const ahoraSQL = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
+
+const SQL_PIPELINE = `
+SELECT c.id, c.empresa_id, e.nombre AS empresa, e.sector, c.nombre, c.cargo, c.rol, c.email, c.email_estado, c.pipeline,
+       c.prioridad, c.siguiente_accion, c.siguiente_fecha, c.ultima_interaccion, c.relacion_mexico, c.baja,
+       (SELECT COUNT(*) FROM mensajes m WHERE m.contacto_id = c.id) AS mensajes,
+       (SELECT m.id FROM mensajes m WHERE m.contacto_id = c.id ORDER BY m.actualizado DESC LIMIT 1) AS mensaje_id,
+       (SELECT m.estado FROM mensajes m WHERE m.contacto_id = c.id ORDER BY m.actualizado DESC LIMIT 1) AS mensaje_estado,
+       CASE WHEN EXISTS (SELECT 1 FROM v_listos l WHERE l.contacto_id = c.id) THEN 1 ELSE 0 END AS listo
+FROM contactos c JOIN empresas e ON e.id = c.empresa_id`;
+
+// Mover un contacto en el pipeline y sincronizar mensajes, cuenta e historial
+async function moverContacto(db, id, destino, usuario, extra = {}) {
+  const c = await uno(db, `SELECT * FROM contactos WHERE id = ?`, id);
+  if (!c) throw new Error('Contacto no existe');
+  if (!PIPELINE.includes(destino)) throw new Error('Etapa de pipeline inválida');
+  const sets = { pipeline: destino, ultima_interaccion: ahoraSQL() };
+  const m = await uno(db, `SELECT * FROM mensajes WHERE contacto_id = ? ORDER BY CASE estado WHEN 'borrador' THEN 0 ELSE 1 END, actualizado DESC LIMIT 1`, id);
+  if (destino === 'enviado') {
+    const seg = diasHabiles(3);
+    sets.siguiente_fecha = extra.siguiente_fecha ?? seg;
+    sets.siguiente_accion = extra.siguiente_accion ?? 'Seguimiento 1 si no responde';
+    if (m && m.estado === 'borrador') await db.prepare(`UPDATE mensajes SET estado='enviado', fecha=?, proximo_seguimiento=?, actualizado=datetime('now') WHERE id=?`).bind(ahoraSQL(), `${seg} 09:00:00`, m.id).run();
+  }
+  if (destino === 'respondio' && m && m.estado === 'enviado') await db.prepare(`UPDATE mensajes SET proximo_seguimiento=NULL, requiere_revision=1, actualizado=datetime('now') WHERE id=?`).bind(m.id).run();
+  if (destino === 'seguimiento') { sets.siguiente_fecha = extra.siguiente_fecha ?? diasHabiles(2); sets.siguiente_accion = extra.siguiente_accion ?? 'Dar seguimiento a la respuesta'; }
+  if (destino === 'reunion') sets.siguiente_accion = extra.siguiente_accion ?? 'Preparar reunión y propuesta';
+  if (destino === 'rebote') { sets.email_estado = 'rebote'; if (m && m.estado === 'enviado') await db.prepare(`UPDATE mensajes SET estado='rebote', proximo_seguimiento=NULL, requiere_revision=1, actualizado=datetime('now') WHERE id=?`).bind(m.id).run(); }
+  if (destino === 'baja') { sets.baja = 1; sets.siguiente_accion = 'No volver a contactar'; sets.siguiente_fecha = null; if (m && m.estado === 'enviado') await db.prepare(`UPDATE mensajes SET estado='baja', proximo_seguimiento=NULL, actualizado=datetime('now') WHERE id=?`).bind(m.id).run(); }
+  for (const k of ['siguiente_accion', 'siguiente_fecha']) if (k in extra && !(destino === 'baja')) sets[k] = extra[k] || null;
+  const claves = Object.keys(sets);
+  await db.prepare(`UPDATE contactos SET ${claves.map((k) => `${k} = ?`).join(', ')}, actualizado = datetime('now') WHERE id = ?`).bind(...claves.map((k) => sets[k]), id).run();
+  const etapaCuenta = { enviado: 'contactado', respondio: 'respondio', seguimiento: 'respondio', reunion: 'reunion', ganado: 'ganado' }[destino];
+  if (etapaCuenta) await db.prepare(`UPDATE empresas SET etapa = ?, actualizado = datetime('now') WHERE id = ? AND etapa NOT IN ('ganado')`).bind(etapaCuenta, c.empresa_id).run();
+  const nombres = { investigar: 'Investigar', por_contactar: 'Por contactar', enviado: 'Correo enviado', respondio: 'Respondió', seguimiento: 'Seguimiento', reunion: 'Reunión', ganado: 'Ganado', descartado: 'Descartado', rebote: 'Rebote', baja: 'Baja' };
+  await registrarActividad(db, { empresa_id: c.empresa_id, contacto_id: id, mensaje_id: m?.id, tipo: 'pipeline', detalle: `${c.nombre || 'Contacto'}: ${nombres[c.pipeline] || c.pipeline} → ${nombres[destino]}${extra.nota ? ` · ${extra.nota}` : ''}`, autor: usuario.email });
+  return uno(db, `${SQL_PIPELINE} WHERE c.id = ?`, id);
+}
+
 async function registrarActividad(db, d) {
   await db.prepare(`INSERT INTO actividades (empresa_id, contacto_id, mensaje_id, tipo, detalle, autor) VALUES (?,?,?,?,?,?)`)
     .bind(d.empresa_id ?? null, d.contacto_id ?? null, d.mensaje_id ?? null, d.tipo, d.detalle ?? null, d.autor ?? null).run();
@@ -86,6 +139,7 @@ async function api(request, env, usuario, url) {
   const metodo = request.method;
   let m;
 
+  if (ruta === '/importar/apollo' && metodo === 'POST') return importarApollo(request, env, usuario);
   if (ruta === '/yo') return json({ email: usuario.email, dev: !!usuario.dev });
   if (ruta === '/hoy' && metodo === 'GET') return json(await hoy(db));
 
@@ -127,6 +181,8 @@ async function api(request, env, usuario, url) {
       await db.prepare(`UPDATE mensajes SET ${claves.map((k) => `${k} = ?`).join(', ')}, actualizado = datetime('now') WHERE id = ?`).bind(...claves.map((k) => campos[k]), id).run();
       if (campos.estado === 'rebote' && antes.contacto_id) await db.prepare(`UPDATE contactos SET email_estado='rebote', actualizado=datetime('now') WHERE id=?`).bind(antes.contacto_id).run();
       if (campos.estado === 'baja' && antes.contacto_id) await db.prepare(`UPDATE contactos SET baja=1, actualizado=datetime('now') WHERE id=?`).bind(antes.contacto_id).run();
+      const pipe = { enviado: 'enviado', respuesta_humana: 'respondio', reunion: 'reunion', rebote: 'rebote', baja: 'baja' }[campos.estado];
+      if (pipe && antes.contacto_id) await db.prepare(`UPDATE contactos SET pipeline = ?, ultima_interaccion = datetime('now'), siguiente_fecha = COALESCE(?, siguiente_fecha) WHERE id = ?`).bind(pipe, campos.estado === 'enviado' ? (campos.proximo_seguimiento || '').slice(0, 10) || null : null, antes.contacto_id).run();
       if (campos.estado === 'enviado') await db.prepare(`UPDATE empresas SET etapa='contactado', actualizado=datetime('now') WHERE id=? AND etapa IN ('investigacion','listo')`).bind(antes.empresa_id).run();
       if (campos.estado && campos.estado !== antes.estado) await registrarActividad(db, { empresa_id: antes.empresa_id, contacto_id: antes.contacto_id, mensaje_id: id, tipo: `mensaje_${campos.estado}`, detalle: `«${antes.asunto}»: ${antes.estado} → ${campos.estado}`, autor: usuario.email });
       else await registrarActividad(db, { empresa_id: antes.empresa_id, contacto_id: antes.contacto_id, mensaje_id: id, tipo: 'edicion_borrador', detalle: `Editado: ${claves.join(', ')}`, autor: usuario.email });
@@ -182,7 +238,11 @@ async function api(request, env, usuario, url) {
   if ((m = ruta.match(/^\/contactos\/(\d+)$/)) && metodo === 'PATCH') {
     const b = await leerJSON(request); if (!b) return error('JSON inválido');
     const campos = {};
-    for (const k of ['nombre', 'cargo', 'email', 'relacion_mexico', 'perfil_url', 'siguiente_accion', 'notas', 'telefono']) if (k in b) campos[k] = b[k] || null;
+    if ('pipeline' in b) {
+      try { return json(await moverContacto(db, Number(m[1]), b.pipeline, usuario, b)); } catch (e) { return error(e.message); }
+    }
+    for (const k of ['nombre', 'cargo', 'email', 'relacion_mexico', 'perfil_url', 'siguiente_accion', 'siguiente_fecha', 'notas', 'telefono']) if (k in b) campos[k] = b[k] || null;
+    if ('prioridad' in b) campos.prioridad = Math.max(0, Math.min(100, Number(b.prioridad) || 0));
     if ('email_estado' in b) { if (!ESTADOS_EMAIL.includes(b.email_estado)) return error('Estado de correo inválido'); campos.email_estado = b.email_estado; }
     if ('baja' in b) campos.baja = b.baja ? 1 : 0;
     const claves = Object.keys(campos); if (!claves.length) return error('Nada que actualizar');
@@ -190,6 +250,69 @@ async function api(request, env, usuario, url) {
     await db.prepare(`UPDATE contactos SET ${claves.map((k) => `${k} = ?`).join(', ')}, actualizado = datetime('now') WHERE id = ?`).bind(...claves.map((k) => campos[k]), Number(m[1])).run();
     await registrarActividad(db, { empresa_id: c.empresa_id, contacto_id: Number(m[1]), tipo: 'edicion_contacto', detalle: claves.join(', '), autor: usuario.email });
     return json({ ok: true });
+  }
+
+  // Pipeline de contactos
+  if (ruta === '/pipeline' && metodo === 'GET') {
+    return json(await todos(db, `${SQL_PIPELINE} WHERE c.nombre IS NOT NULL ORDER BY c.prioridad DESC, e.nombre`));
+  }
+  if ((m = ruta.match(/^\/contactos\/(\d+)$/)) && metodo === 'GET') {
+    const id = Number(m[1]);
+    const c = await uno(db, `${SQL_PIPELINE} WHERE c.id = ?`, id);
+    if (!c) return error('No existe', 404);
+    const det = await uno(db, `SELECT c.notas, c.perfil_url, c.telefono, c.creditos_apollo, f.url AS fuente_url, f.descripcion AS fuente, f.consultado AS fuente_fecha FROM contactos c LEFT JOIN fuentes f ON f.id = c.fuente_id WHERE c.id = ?`, id);
+    const mensajes = await todos(db, `${SQL_MENSAJES} WHERE m.contacto_id = ? ORDER BY m.actualizado DESC`, id);
+    const actividades = await todos(db, `SELECT * FROM actividades WHERE contacto_id = ? ORDER BY fecha DESC, id DESC`, id);
+    return json({ ...c, ...det, mensajes, actividades });
+  }
+  if ((m = ruta.match(/^\/contactos\/(\d+)\/actividades$/)) && metodo === 'POST') {
+    const b = await leerJSON(request); if (!b?.detalle) return error('Falta el detalle');
+    const c = await uno(db, `SELECT empresa_id FROM contactos WHERE id = ?`, Number(m[1])); if (!c) return error('No existe', 404);
+    await registrarActividad(db, { empresa_id: c.empresa_id, contacto_id: Number(m[1]), tipo: b.tipo || 'nota', detalle: b.detalle, autor: usuario.email });
+    await db.prepare(`UPDATE contactos SET ultima_interaccion = datetime('now') WHERE id = ?`).bind(Number(m[1])).run();
+    return json({ ok: true }, 201);
+  }
+
+  // Hallazgos diarios
+  if (ruta === '/hallazgos' && metodo === 'GET') {
+    const f = []; const a = [];
+    const fecha = url.searchParams.get('fecha'); if (fecha) { f.push(`h.fecha = ?${a.length + 1}`); a.push(fecha); }
+    const tipo = url.searchParams.get('tipo'); if (tipo) { f.push(`h.tipo = ?${a.length + 1}`); a.push(tipo); }
+    const est = url.searchParams.get('estado'); if (est) { f.push(`h.estado = ?${a.length + 1}`); a.push(est); }
+    const qq = url.searchParams.get('q'); if (qq) { f.push(`(h.empresa LIKE ?${a.length + 1} OR h.titulo LIKE ?${a.length + 1} OR h.detalle LIKE ?${a.length + 1} OR h.competidor LIKE ?${a.length + 1})`); a.push(`%${qq}%`); }
+    const where = f.length ? `WHERE ${f.join(' AND ')}` : '';
+    const filas = await todos(db, `SELECT h.*, (SELECT COUNT(*) FROM contactos c WHERE c.empresa_id = h.empresa_id) AS contactos FROM hallazgos h ${where} ORDER BY h.fecha DESC, h.estado = 'descartado', h.estado = 'convertido', CASE h.evidencia WHEN 'alta' THEN 0 WHEN 'media' THEN 1 WHEN 'historico' THEN 2 ELSE 3 END, h.empresa`, ...a);
+    const dias = await todos(db, `SELECT fecha, SUM(tipo='cliente_nuevo') AS clientes_nuevos, SUM(tipo='competencia') AS competencia, SUM(estado='nuevo') AS sin_revisar FROM hallazgos GROUP BY fecha ORDER BY fecha DESC LIMIT 30`);
+    const competidores = await todos(db, `SELECT competidor, COUNT(*) AS n FROM hallazgos WHERE tipo='competencia' GROUP BY competidor ORDER BY n DESC`);
+    return json({ filas, dias, competidores });
+  }
+  if ((m = ruta.match(/^\/hallazgos\/(\d+)$/)) && metodo === 'PATCH') {
+    const b = await leerJSON(request); if (!ESTADOS_HALLAZGO.includes(b?.estado)) return error('Estado inválido');
+    await db.prepare(`UPDATE hallazgos SET estado = ? WHERE id = ?`).bind(b.estado, Number(m[1])).run();
+    return json({ ok: true });
+  }
+  if ((m = ruta.match(/^\/hallazgos\/(\d+)\/convertir$/)) && metodo === 'POST') {
+    const h = await uno(db, `SELECT * FROM hallazgos WHERE id = ?`, Number(m[1])); if (!h) return error('No existe', 404);
+    const senal = h.tipo === 'competencia' ? `Usa ${h.competidor}: ${h.titulo}` : h.titulo;
+    await db.prepare(`INSERT INTO empresas (nombre, sector, senal, lote, siguiente_accion) VALUES (?,?,?,?,?) ON CONFLICT(nombre) DO UPDATE SET senal = COALESCE(senal, excluded.senal), actualizado = datetime('now')`)
+      .bind(h.empresa, h.sector, senal, `Hallazgos ${h.fecha}`, 'Buscar contacto de Finanzas, Tesorería o T&E').run();
+    const e = await uno(db, `SELECT id FROM empresas WHERE nombre = ?`, h.empresa);
+    await db.prepare(`UPDATE hallazgos SET estado = 'convertido', empresa_id = ? WHERE id = ?`).bind(e.id, h.id).run();
+    await registrarActividad(db, { empresa_id: e.id, tipo: 'hallazgo', detalle: `Cuenta creada desde hallazgo: ${senal}${h.fuente_url ? ` (${h.fuente_url})` : ''}`, autor: usuario.email });
+    return json({ empresa_id: e.id });
+  }
+
+  // Búsqueda global
+  if (ruta === '/buscar' && metodo === 'GET') {
+    const t = `%${url.searchParams.get('q') || ''}%`;
+    if (t.length < 4) return json({ empresas: [], contactos: [], mensajes: [], hallazgos: [] });
+    const [empresas, contactos, mensajes, hallazgos] = await Promise.all([
+      todos(db, `SELECT id, nombre, sector, etapa FROM empresas WHERE nombre LIKE ?1 OR sector LIKE ?1 OR senal LIKE ?1 LIMIT 8`, t),
+      todos(db, `SELECT c.id, c.nombre, c.cargo, c.email, c.pipeline, e.nombre AS empresa FROM contactos c JOIN empresas e ON e.id = c.empresa_id WHERE c.nombre LIKE ?1 OR c.cargo LIKE ?1 OR c.email LIKE ?1 LIMIT 8`, t),
+      todos(db, `SELECT m.id, m.asunto, e.nombre AS empresa FROM mensajes m JOIN empresas e ON e.id = m.empresa_id WHERE m.asunto LIKE ?1 OR m.cuerpo LIKE ?1 LIMIT 6`, t),
+      todos(db, `SELECT id, empresa, titulo, tipo, fecha FROM hallazgos WHERE empresa LIKE ?1 OR titulo LIKE ?1 OR detalle LIKE ?1 OR competidor LIKE ?1 LIMIT 6`, t),
+    ]);
+    return json({ empresas, contactos, mensajes, hallazgos });
   }
 
   // Panel
@@ -209,7 +332,7 @@ async function api(request, env, usuario, url) {
 
   // Respaldo completo (JSON UTF-8)
   if (ruta === '/exportar' && metodo === 'GET') {
-    const tablas = ['empresas', 'sedes', 'fuentes', 'contactos', 'mensajes', 'actividades', 'ejecuciones', 'competencia', 'ajustes'];
+    const tablas = ['empresas', 'sedes', 'fuentes', 'contactos', 'mensajes', 'actividades', 'ejecuciones', 'competencia', 'ajustes', 'hallazgos', 'eventos_correo'];
     const out = { exportado: new Date().toISOString(), tablas: {} };
     for (const t of tablas) out.tablas[t] = await todos(db, `SELECT * FROM ${t}`);
     return new Response(JSON.stringify(out, null, 1), { headers: { ...JSON_HDR, ...SEGURIDAD, 'content-disposition': `attachment; filename="travex-respaldo-${out.exportado.slice(0, 10)}.json"` } });
@@ -241,8 +364,8 @@ async function ingesta(request, env) {
       if (previo) contactoId = previo.id;
       else {
         const estado = ESTADOS_EMAIL.includes(p.email_estado) ? p.email_estado : p.email ? 'sin_verificar' : 'sin_correo';
-        const c = await db.prepare(`INSERT INTO contactos (empresa_id, nombre, cargo, area, relacion_mexico, email, email_estado, perfil_url, fuente_id, rol, siguiente_accion) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
-          .bind(e.id, p.persona, p.cargo ?? null, p.area ?? null, p.relacion_mexico ?? null, p.email ?? null, estado, p.perfil_url ?? null, fuenteId, p.rol ?? 'principal', p.siguiente_accion ?? null).run();
+        const c = await db.prepare(`INSERT INTO contactos (empresa_id, nombre, cargo, area, relacion_mexico, email, email_estado, perfil_url, fuente_id, rol, siguiente_accion, pipeline) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+          .bind(e.id, p.persona, p.cargo ?? null, p.area ?? null, p.relacion_mexico ?? null, p.email ?? null, estado, p.perfil_url ?? null, fuenteId, p.rol ?? 'principal', p.siguiente_accion ?? null, ['apollo_verificado', 'publicado_empresa'].includes(estado) ? 'por_contactar' : 'investigar').run();
         contactoId = c.meta.last_row_id; n++;
       }
     }
@@ -252,12 +375,18 @@ async function ingesta(request, env) {
     }
     await registrarActividad(db, { empresa_id: e.id, contacto_id: contactoId, tipo: 'agente', detalle: `${b.agente}: ${p.senal || p.siguiente_accion || 'registro'}`, autor: b.agente });
   }
+  for (const h of b.hallazgos || []) {
+    if (!h.empresa || !h.titulo || !['cliente_nuevo', 'competencia'].includes(h.tipo)) { incidencias.push('Hallazgo incompleto'); continue; }
+    const e = await uno(db, `SELECT id FROM empresas WHERE nombre = ?`, h.empresa);
+    await db.prepare(`INSERT INTO hallazgos (fecha, tipo, empresa, empresa_id, titulo, detalle, sector, competidor, evidencia, fuente_url, fuente, agente) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(h.fecha ?? new Date().toISOString().slice(0, 10), h.tipo, h.empresa, e?.id ?? null, h.titulo, h.detalle ?? null, h.sector ?? null, h.competidor ?? null, ['alta', 'media', 'indicio', 'historico'].includes(h.evidencia) ? h.evidencia : null, h.fuente_url ?? null, h.fuente ?? null, b.agente).run();
+  }
   for (const h of b.competencia || []) {
     if (!h.competidor || !h.hallazgo) continue;
     await db.prepare(`INSERT INTO competencia (competidor, hallazgo, url, fecha, relevancia) VALUES (?,?,?,?,?)`).bind(h.competidor, h.hallazgo, h.url ?? null, h.fecha ?? new Date().toISOString().slice(0, 10), h.relevancia ?? null).run();
   }
   await db.prepare(`INSERT INTO ejecuciones (agente, inicio, fin, estado, modo, resultados, resumen, incidencias, payload) VALUES (?,?,datetime('now'),?,?,?,?,?,?)`)
-    .bind(b.agente, b.inicio ?? new Date().toISOString(), incidencias.length ? 'parcial' : (b.estado ?? 'ok'), 'plataforma', n + (b.competencia?.length || 0), b.resumen ?? null, [...(b.incidencias || []), ...incidencias].join('\n') || null, JSON.stringify(b).slice(0, 100000)).run();
+    .bind(b.agente, b.inicio ?? new Date().toISOString(), incidencias.length ? 'parcial' : (b.estado ?? 'ok'), 'plataforma', n + (b.competencia?.length || 0) + (b.hallazgos?.length || 0), b.resumen ?? null, [...(b.incidencias || []), ...incidencias].join('\n') || null, JSON.stringify(b).slice(0, 100000)).run();
   return json({ ok: true, contactos_nuevos: n, incidencias });
 }
 
