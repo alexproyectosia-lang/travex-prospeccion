@@ -41,7 +41,14 @@ const host = `${WORKER}.${sub}.workers.dev`;
 salida('HOST', host);
 
 // 3) Equipo de Zero Trust
-const org = await cf('/access/organizations').catch((e) => { throw new Error(`Zero Trust no está activado en la cuenta. Entra una vez a Zero Trust y elige el plan Free. (${e.message})`); });
+let org;
+try { org = await cf('/access/organizations'); } catch (e) {
+  if (!/not_enabled/.test(e.message)) throw e;
+  // Activa Access creando la organización de Zero Trust (equivale al botón «Enable Access»).
+  const equipo = process.env.ACCESS_TEAM || `travex-${A.slice(0, 6)}`;
+  console.log(`Access no estaba activado; creando la organización ${equipo}.cloudflareaccess.com`);
+  org = await cf('/access/organizations', { method: 'POST', body: { name: 'Travex', auth_domain: `${equipo}.cloudflareaccess.com`, is_ui_read_only: false } });
+}
 salida('ACCESS_TEAM_DOMAIN', `https://${org.auth_domain}`);
 
 // 4) Aplicación de Access solo para el correo autorizado
