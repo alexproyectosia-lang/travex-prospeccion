@@ -39,7 +39,12 @@ const fecha = (s) => s ? esc(String(s).slice(0, 16).replace('T', ' ')) : '—';
 const fCorta = (s) => { if (!s) return ''; const d = new Date(String(s).slice(0, 10) + 'T12:00:00'); return d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }); };
 const fuente = (r) => r.fuente_url ? `<a href="${esc(r.fuente_url)}" target="_blank" rel="noopener noreferrer">${esc(r.fuente || 'Fuente')}</a>${r.fuente_fecha ? ` <span class="mut">(${esc(r.fuente_fecha)})</span>` : ''}` : esc(r.fuente || '—');
 const vacio = (t) => `<p class="vacio">${esc(t)}</p>`;
-const prio = (p) => p == null ? '' : `<span class="prio ${p >= 70 ? 'alta' : ''}" title="Prioridad de 0 a 100: correo confiable, área objetivo, contacto principal, relación con México y señal comercial">Prioridad ${p}</span>`;
+// Semáforo de prioridad: tres barras de señal + etiqueta; el número va en el tooltip.
+const prio = (p) => {
+  if (p == null) return '';
+  const [nivel, txt, barras] = p >= 75 ? ['alta', 'Alta', 3] : p >= 50 ? ['media', 'Media', 2] : ['baja', 'Baja', 1];
+  return `<span class="semaforo ${nivel}" title="Prioridad ${txt.toLowerCase()} (${p} de 100): correo confiable, área objetivo, contacto principal, relación con México y señal comercial" aria-label="Prioridad ${txt.toLowerCase()}"><span class="senal">${[1, 2, 3].map((i) => `<i class="${i <= barras ? 'on' : ''}"></i>`).join('')}</span>${txt}</span>`;
+};
 const vencida = (f) => f && String(f).slice(0, 10) <= HOY();
 
 // ---------- Tema y navegación móvil ----------
@@ -237,7 +242,7 @@ V.inicio = async () => {
 
 V.pipeline = async () => {
   const filas = await api('/pipeline');
-  vista.innerHTML = `<div class="saludo"><div><h1>Pipeline de contactos</h1><p>Arrastra una tarjeta a otra columna o ábrela para moverla, agendar la próxima acción y ver su historial. La prioridad (0 a 100) ordena a quién escribir primero.</p></div></div>
+  vista.innerHTML = `<div class="saludo"><div><h1>Pipeline de contactos</h1><p>Arrastra una tarjeta a otra columna o ábrela para moverla, agendar la próxima acción y ver su historial. El semáforo de prioridad (alta, media, baja) ordena a quién escribir primero.</p></div></div>
   <div class="filtros"><input type="search" id="pq" placeholder="Filtrar por persona, empresa o cargo"><label class="fila mut"><input type="checkbox" id="pcorreo"> Solo con correo directo</label><label class="fila mut"><input type="checkbox" id="pcerr"> Mostrar cerrados</label></div>
   <div class="kanban" id="kanban"></div>`;
   const pintar = () => {

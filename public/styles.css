@@ -191,3 +191,13 @@ pre.json{white-space:pre-wrap;font-size:12px;background:var(--hover);padding:12p
 a.item{text-decoration:none;color:inherit}a.item:hover{background:var(--hover)}
 .item .cuerpo-i b{overflow-wrap:anywhere}
 .conflictos tbody tr{background:var(--ambar-s)}
+/* Semáforo de prioridad */
+.semaforo{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-size:11.5px;font-weight:700;padding:2px 8px 2px 6px;border-radius:99px;border:1px solid transparent}
+.semaforo .senal{display:inline-flex;align-items:flex-end;gap:2px;height:11px}
+.semaforo .senal i{display:block;width:3px;border-radius:1px;background:currentColor;opacity:.22}
+.semaforo .senal i:nth-child(1){height:5px}.semaforo .senal i:nth-child(2){height:8px}.semaforo .senal i:nth-child(3){height:11px}
+.semaforo .senal i.on{opacity:1}
+.semaforo.alta{background:var(--verde-s);color:var(--verde);border-color:color-mix(in srgb,var(--verde) 25%,transparent)}
+.semaforo.media{background:var(--ambar-s);color:var(--ambar);border-color:color-mix(in srgb,var(--ambar) 25%,transparent)}
+.semaforo.baja{background:var(--hover);color:var(--mut);border-color:var(--linea)}
+[data-tema=oscuro] .semaforo.alta{color:#4ade80}[data-tema=oscuro] .semaforo.media{color:#fbbf24}
