@@ -28,7 +28,7 @@
     "ACCESS_AUD": "",
     "TZ_COMERCIAL": "America/Mexico_City"
   },
-  // Cron de comprobación de integraciones (no envía correos). Desactivado hasta autorizar.
-  "triggers": { "crons": [] }
+  // Cada 15 min: envía correos ya aprobados por Alex y detecta respuestas y rebotes (src/gmail.js).
+  "triggers": { "crons": ["*/15 * * * *"] }
   // Secretos (wrangler secret put): INGEST_TOKEN (agentes), APOLLO_API_KEY (opcional)
 }

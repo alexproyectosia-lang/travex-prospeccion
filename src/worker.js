@@ -1,6 +1,7 @@
 // Travex · Worker principal: autenticación, API y archivos estáticos.
 import { autenticar, autenticarAgente } from './auth.js';
 import { importarApollo } from './importar-apollo.js';
+import { gmailApi, gmailCron } from './gmail.js';
 import { repararObjeto, repararTexto, textoSospechoso } from './texto.js';
 
 const JSON_HDR = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -31,6 +32,7 @@ const SQL_MENSAJES = `
 SELECT m.id, m.empresa_id, e.nombre AS empresa, m.contacto_id, c.nombre AS persona, c.cargo, c.rol,
        COALESCE(m.destinatario, c.email) AS correo, c.email_estado, m.estado, m.asunto, m.cuerpo,
        m.requiere_revision, m.fecha, m.proximo_seguimiento, m.actualizado,
+       m.envio_estado, m.programado_para, m.error_envio, m.canal, m.aprobado_en,
        f.url AS fuente_url, f.descripcion AS fuente, f.consultado AS fuente_fecha,
        CASE WHEN l.mensaje_id IS NOT NULL THEN 1 ELSE 0 END AS listo
 FROM mensajes m
@@ -139,6 +141,7 @@ async function api(request, env, usuario, url) {
   const metodo = request.method;
   let m;
 
+  if (ruta.startsWith('/gmail/') || /^\/mensajes\/\d+\/(aprobar|enviar|cancelar)$/.test(ruta)) return gmailApi(request, env, usuario, ruta);
   if (ruta === '/importar/apollo' && metodo === 'POST') return importarApollo(request, env, usuario);
   if (ruta === '/yo') return json({ email: usuario.email, dev: !!usuario.dev });
   if (ruta === '/hoy' && metodo === 'GET') return json(await hoy(db));
@@ -391,6 +394,9 @@ async function ingesta(request, env) {
 }
 
 export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(gmailCron(env));
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === '/api/ingesta' && request.method === 'POST') {

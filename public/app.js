@@ -26,6 +26,11 @@ const PIPE = [
 ];
 const PIPE_N = Object.fromEntries(PIPE);
 const CERRADOS = ['descartado', 'rebote', 'baja'];
+const ETQ_ENVIO = { pendiente: ['Sin aprobar', ''], aprobado: ['Aprobado', 'pri'], programado: ['Programado', 'pri'], enviando: ['Enviando', 'warn'], enviado: ['Enviado por Gmail', 'ok'], error: ['Error de envío', 'bad'], cancelado: ['Cancelado', ''] };
+// Confirmación en la propia página (sin diálogos del navegador): segundo clic confirma.
+let confirmar = 0;
+function dobleClic(que) { if (Date.now() - confirmar < 4000) { confirmar = 0; return true; } confirmar = Date.now(); aviso(`Vuelve a pulsar para ${que}`); return false; }
+const confirmarEnvio = (m) => dobleClic(`enviar a ${m.correo || 'el destinatario'}`);
 const EVID = { alta: ['Evidencia alta', 'ok'], media: ['Evidencia media', 'pri'], indicio: ['Indicio', 'warn'], historico: ['Histórico', 'warn'] };
 const chip = (m, k) => { const [t, c] = m[k] || [k || '—', '']; return `<span class="chip ${c}">${esc(t)}</span>`; };
 const fecha = (s) => s ? esc(String(s).slice(0, 16).replace('T', ' ')) : '—';
@@ -71,7 +76,14 @@ async function abrirMensaje(id, alGuardar) {
       <label>Próximo seguimiento <input type="date" name="proximo_seguimiento" value="${esc((m.proximo_seguimiento || '').slice(0, 10))}"></label>
       <label>Revisión <select name="requiere_revision"><option value="0">No</option><option value="1" ${m.requiere_revision ? 'selected' : ''}>Pendiente de mi decisión</option></select></label>
     </div>
-    <p class="mut">La plataforma no envía correos todavía. «Abrir en mi correo» prepara el mensaje en tu buzón; al enviarlo, registra aquí «Enviado».</p>
+    <div class="tarjeta borde teal"><p class="titulo-sec">Envío desde Gmail</p>
+      <div class="fila"><span>Estado de envío:</span>${chip(ETQ_ENVIO, m.envio_estado || 'pendiente')}${m.programado_para ? `<span class="mut">Programado: ${fecha(m.programado_para)}</span>` : ''}${m.error_envio ? `<span class="chip bad">${esc(m.error_envio)}</span>` : ''}</div>
+      <div class="fila mt8" id="envio-acc">
+        ${m.estado === 'borrador' && ['pendiente', 'error', 'cancelado'].includes(m.envio_estado || 'pendiente') ? `<label class="mut">Programar (opcional) <input type="datetime-local" id="prog"></label><button type="button" class="btn-sec" data-envio="aprobar">Aprobar</button>` : ''}
+        ${m.estado === 'borrador' && ['aprobado', 'programado', 'error'].includes(m.envio_estado) ? `<button type="button" class="btn-pri" data-envio="enviar">Enviar ahora</button>` : ''}
+        ${['aprobado', 'programado'].includes(m.envio_estado) ? `<button type="button" data-envio="cancelar">Cancelar envío</button>` : ''}
+      </div>
+      <p class="mut">Nada se envía sin tu aprobación. Si Gmail no está conectado, usa «Abrir en mi correo» y registra el estado a mano.</p></div>
     <div class="acciones"><button value="cancel" formnovalidate>Cerrar</button><button type="button" class="btn-pri" id="guardar">Guardar</button></div>`;
   const val = (n) => f.elements[n].value;
   const actMail = () => { $('#abrir-correo', f).href = mailto(val('destinatario'), val('asunto'), val('cuerpo')); };
@@ -80,6 +92,17 @@ async function abrirMensaje(id, alGuardar) {
     const k = b.dataset.c;
     if (k === 'todo') copiar(`Para: ${val('destinatario')}\nAsunto: ${val('asunto')}\n\n${val('cuerpo')}`, 'Correo');
     else copiar(val(k), { destinatario: 'Destinatario', asunto: 'Asunto', cuerpo: 'Cuerpo' }[k]);
+  });
+  $$('[data-envio]', f).forEach((b) => b.onclick = async () => {
+    const acc = b.dataset.envio; const body = {};
+    if (acc === 'aprobar' && $('#prog', f)?.value) body.programado_para = new Date($('#prog', f).value).toISOString();
+    if (acc === 'enviar' && !confirmarEnvio(m)) return;
+    try {
+      const resp = await fetch(`/api/mensajes/${id}/${acc}`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json; charset=utf-8' }, body: JSON.stringify(body) });
+      const r = await resp.json().catch(() => ({}));
+      if (!resp.ok || r.error) throw new Error(r.error || `Error ${resp.status}`);
+      aviso(r.mensaje || 'Listo'); dlg.close(); alGuardar?.();
+    } catch (e) { aviso(e.message); }
   });
   $('#guardar', f).onclick = async () => {
     const body = { destinatario: val('destinatario'), asunto: val('asunto'), cuerpo: val('cuerpo'), requiere_revision: val('requiere_revision') === '1' };
@@ -405,14 +428,17 @@ V.panel = async (metrica) => {
 };
 
 V.agentes = async () => {
-  const d = await api('/agentes');
+  const [d, g] = await Promise.all([api('/agentes'), api('/gmail/estado').catch(() => ({ configurado: false, conectado: false }))]);
   const NOM = { prospeccion_diaria: 'Prospección diaria Travex', radar_competencia: 'Radar de competencia Travex', apollo_check: 'Apollo', buzon_check: 'Buzón corporativo', importacion: 'Importación', importacion_apollo: 'Importación de Apollo' };
   const ag = {}; for (const e of d.ejecuciones) (ag[e.agente] ||= []).push(e);
   const prog = { prospeccion_diaria: 'Diaria 8:00 (hora centro), por conectar', radar_competencia: 'Diaria 9:00 (hora centro), por conectar' };
   vista.innerHTML = `<div class="saludo"><div><h1>Agentes e integraciones</h1><p>Datos reales de cada ejecución.</p></div><a class="btn" href="/api/exportar">Descargar respaldo (JSON)</a></div>
   <div class="fila3">
     <div class="tarjeta borde"><p class="titulo-sec">Apollo</p><b>${d.apollo_api_configurada ? 'API configurada' : 'Portal web / CSV'}</b><div class="sub">Últimos créditos conocidos: ${esc(d.ajustes.apollo_creditos_ultimo || '—')} (${esc(d.ajustes.apollo_creditos_fecha || '')})</div></div>
-    <div class="tarjeta borde teal"><p class="titulo-sec">Buzón</p><b>${esc(d.ajustes.buzon || '—')}</b><div class="sub">${esc(d.ajustes.buzon_estado || '')}</div></div>
+    <div class="tarjeta borde ${g.conectado ? 'verde' : 'teal'}"><p class="titulo-sec">Gmail</p>
+      <b>${g.conectado ? esc(g.cuenta || 'Conectado') : g.configurado ? 'Sin conectar' : 'Pendiente de configurar'}</b>
+      <div class="sub">${g.conectado ? `Conectado ${fecha(g.conectado_en)} · enviados hoy ${g.enviados_hoy ?? 0} de ${g.limite_diario ?? '—'}` : esc(d.ajustes.buzon || 'agutierrez@onecard.mx')}</div>
+      <div class="fila mt8">${g.configurado && !g.conectado ? '<a class="btn btn-pri btn-chico" href="/api/gmail/conectar">Conectar Gmail</a>' : ''}${g.conectado ? '<button type="button" class="btn-chico" id="gmail-off">Desconectar</button>' : ''}</div></div>
     <div class="tarjeta borde ${d.ingesta_configurada ? 'verde' : 'ambar'}"><p class="titulo-sec">Ingesta de agentes</p><b>${d.ingesta_configurada ? 'Token configurado' : 'Sin token'}</b><div class="sub">${d.ingesta_configurada ? 'Los agentes pueden escribir en la plataforma' : 'Los agentes aún no pueden escribir aquí'}</div></div>
   </div>
   ${Object.entries(ag).map(([k, l]) => { const ok = l.find((e) => e.estado === 'ok' || e.estado === 'parcial'); return `<h2 class="titulo-sec">${esc(NOM[k] || k)}</h2>
@@ -420,6 +446,10 @@ V.agentes = async () => {
     <div class="tabla-env responsive"><table><thead><tr><th>Inicio</th><th>Estado</th><th>Modo</th><th>Resultados</th><th>Resumen</th><th>Incidencias</th></tr></thead><tbody>
     ${l.map((e) => `<tr><td data-l="Inicio">${fecha(e.inicio)}</td><td data-l="Estado"><span class="chip ${e.estado === 'ok' ? 'ok' : e.estado === 'error' ? 'bad' : 'warn'}">${esc(e.estado)}</span></td><td data-l="Modo">${esc(e.modo || '—')}</td><td data-l="Resultados">${e.resultados ?? 0}</td><td data-l="Resumen">${esc(e.resumen || '')}</td><td data-l="Incidencias">${esc(e.incidencias || '—')}</td></tr>`).join('')}
     </tbody></table></div>`; }).join('')}`;
+  if ($('#gmail-off')) $('#gmail-off').onclick = async () => {
+    if (!dobleClic('desconectar Gmail')) return;
+    try { const r = await api('/gmail/desconectar', { method: 'POST' }); aviso(r.mensaje || 'Gmail desconectado'); V.agentes(); } catch (e) { aviso(e.message); }
+  };
 };
 
 V.importar = async () => {
