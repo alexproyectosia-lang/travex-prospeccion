@@ -38,6 +38,18 @@ jobs:
         run: npx wrangler d1 execute travex --remote --command "SELECT (SELECT COUNT(*) FROM empresas) AS empresas, (SELECT COUNT(*) FROM contactos) AS contactos, (SELECT COUNT(*) FROM mensajes) AS mensajes, (SELECT COUNT(*) FROM v_listos) AS listos"
       - name: Desplegar Worker
         run: npx wrangler deploy --var ACCESS_TEAM_DOMAIN:${{ steps.cf.outputs.ACCESS_TEAM_DOMAIN }} --var ACCESS_AUD:${{ steps.cf.outputs.ACCESS_AUD }}
+      - name: Secretos de Gmail (si están configurados en el repositorio)
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: |
+          if [ -n "$GOOGLE_CLIENT_ID" ] && [ -n "$GOOGLE_CLIENT_SECRET" ]; then
+            printf '%s' "$GOOGLE_CLIENT_ID" | npx wrangler secret put GOOGLE_CLIENT_ID
+            printf '%s' "$GOOGLE_CLIENT_SECRET" | npx wrangler secret put GOOGLE_CLIENT_SECRET
+            echo "Secretos de Gmail cargados en el Worker."
+          else
+            echo "Sin secretos de Gmail en el repositorio: se omite (el botón Conectar Gmail quedará deshabilitado)."
+          fi
       - name: Comprobar que la URL está protegida
         run: |
           for i in 1 2 3 4 5 6 7 8; do
