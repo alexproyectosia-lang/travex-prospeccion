@@ -36,6 +36,14 @@ Herramienta diaria de Alejandro Gutiérrez (Onecard / Travex) para encontrar a q
   Un producto desconocido se guarda como `travex` y queda como incidencia de la ejecución.
 - Importador de Apollo: campo `producto` en el cuerpo o columna «Producto» en el CSV.
 
+## Token de ingesta para agentes (INGEST_TOKEN)
+- Cloudflare Access deja pasar **solo** `POST /api/ingesta` (aplicación de Access «bypass» para esa ruta). Ahí el Worker exige `Authorization: Bearer <INGEST_TOKEN>` y responde 401 sin él. El resto del sitio sigue exigiendo el inicio de sesión de Alex.
+- El flujo «Desplegar» crea el token (64 caracteres hex) la primera vez, lo guarda como secreto del Worker y lo entrega una sola vez como artefacto privado `ingest-token` del run, con 1 día de retención. Nunca se imprime en los registros.
+- Para conservarlo, Alex lo copia a: (1) GitHub → Settings → Secrets → Actions → `INGEST_TOKEN` (así los despliegues siguientes pueden volver a probar la ingesta) y (2) el entorno donde corren las tareas programadas (en Claude: Project settings → Cloud environment → variable o secreto `INGEST_TOKEN`). En ese entorno también hay que permitir el dominio `travex-prospeccion.agutierrez-438.workers.dev` en la red.
+- Las tareas leen `$INGEST_TOKEN` del entorno y nunca lo escriben en su salida. Para rotarlo: `npx wrangler secret delete INGEST_TOKEN` y volver a lanzar «Desplegar».
+- La ingesta es idempotente: repetir el mismo lote no duplica contactos (mismo correo, o misma empresa y nombre), correos (misma empresa y asunto), hallazgos (mismo día, tipo, empresa, título y producto), fuentes ni competencia. Cada llamada queda registrada en `ejecuciones`.
+- Prueba: Actions → Desplegar → `probar_ingesta` envía un lote dos veces a producción, verifica que no se duplique y borra los datos de prueba.
+
 ## Respaldos
 - `GET /api/exportar` (botón en Agentes) descarga todo en JSON.
 - `npm run backup` exporta la base remota a SQL (`backups/`).

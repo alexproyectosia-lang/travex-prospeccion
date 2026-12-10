@@ -69,3 +69,13 @@ if (!app) {
   console.log('Aplicación de Access existente');
 }
 salida('ACCESS_AUD', app.aud);
+
+// 5) Ruta de ingesta de agentes: Access la deja pasar (bypass) solo en /api/ingesta.
+//    El Worker exige ahí Authorization: Bearer INGEST_TOKEN (64 caracteres hex); el resto del sitio sigue protegido por Access.
+const hostIngesta = `${host}/api/ingesta`;
+const appsIngesta = await cf('/access/apps');
+if (!appsIngesta.some((a) => a.domain === hostIngesta)) {
+  await cf('/access/apps', { method: 'POST', body: { name: 'Travex ingesta de agentes', domain: hostIngesta, type: 'self_hosted', app_launcher_visible: false, policies: [{ name: 'Agentes con token propio', decision: 'bypass', include: [{ everyone: {} }] }] } });
+  console.log('Ruta /api/ingesta habilitada para agentes (protegida por token)');
+} else console.log('Ruta /api/ingesta ya habilitada para agentes');
+

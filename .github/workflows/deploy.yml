@@ -7,6 +7,10 @@ on:
         description: "Aplicar migraciones pendientes de D1 (respalda antes)"
         type: boolean
         default: true
+      probar_ingesta:
+        description: "Probar la ingesta de agentes en producción (envía dos veces y borra los datos de prueba)"
+        type: boolean
+        default: false
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -60,3 +64,36 @@ jobs:
           done
           if [ "$code" = "200" ]; then echo "ERROR: la API responde sin sesión"; exit 1; fi
           echo "URL privada: https://${{ steps.cf.outputs.HOST }}"
+      - name: Token de ingesta para agentes (INGEST_TOKEN)
+        id: ingesta
+        env:
+          INGEST_TOKEN_GH: ${{ secrets.INGEST_TOKEN }}
+        run: |
+          f="$RUNNER_TEMP/ingest_token"
+          if npx wrangler secret list --format json 2>/dev/null | grep -q '"INGEST_TOKEN"'; then
+            echo "El Worker ya tiene INGEST_TOKEN"
+            if [ -n "$INGEST_TOKEN_GH" ]; then printf '%s' "$INGEST_TOKEN_GH" > "$f"; fi
+            echo "nuevo=false" >> "$GITHUB_OUTPUT"
+          else
+            if [ -n "$INGEST_TOKEN_GH" ]; then t="$INGEST_TOKEN_GH"; else t=$(openssl rand -hex 32); fi
+            echo "::add-mask::$t"
+            printf '%s' "$t" | npx wrangler secret put INGEST_TOKEN >/dev/null
+            printf '%s' "$t" > "$f"; mkdir -p entrega && printf '%s\n' "$t" > entrega/INGEST_TOKEN.txt
+            echo "INGEST_TOKEN creado como secreto del Worker"
+            echo "nuevo=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -s "$f" ]; then echo "disponible=true" >> "$GITHUB_OUTPUT"; else echo "disponible=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Entregar el token nuevo (artefacto privado, 1 día)
+        if: ${{ steps.ingesta.outputs.nuevo == 'true' }}
+        uses: actions/upload-artifact@v4
+        with: { name: ingest-token, path: entrega/, retention-days: 1 }
+      - name: Probar ingesta real (idempotente)
+        if: ${{ steps.ingesta.outputs.disponible == 'true' && (inputs.probar_ingesta || steps.ingesta.outputs.nuevo == 'true') }}
+        run: |
+          sleep 10
+          INGEST_TOKEN="$(cat "$RUNNER_TEMP/ingest_token")" node scripts/probar-ingesta.mjs "https://${{ steps.cf.outputs.HOST }}"
+      - name: Borrar datos de prueba
+        if: ${{ always() && steps.ingesta.outputs.disponible == 'true' && (inputs.probar_ingesta || steps.ingesta.outputs.nuevo == 'true') }}
+        run: |
+          npx wrangler d1 execute travex --remote --command "DELETE FROM actividades WHERE empresa_id IN (SELECT id FROM empresas WHERE nombre='Prueba de ingesta Travex'); DELETE FROM mensajes WHERE empresa_id IN (SELECT id FROM empresas WHERE nombre='Prueba de ingesta Travex'); DELETE FROM contactos WHERE empresa_id IN (SELECT id FROM empresas WHERE nombre='Prueba de ingesta Travex'); DELETE FROM oportunidades WHERE empresa_id IN (SELECT id FROM empresas WHERE nombre='Prueba de ingesta Travex'); DELETE FROM hallazgos WHERE empresa='Prueba de ingesta Travex'; DELETE FROM empresas WHERE nombre='Prueba de ingesta Travex'; DELETE FROM fuentes WHERE url='https://example.com/prueba-ingesta'; UPDATE ejecuciones SET payload=NULL WHERE agente='prueba_ingesta';"
+          npx wrangler d1 execute travex --remote --command "SELECT (SELECT COUNT(*) FROM empresas) AS empresas, (SELECT COUNT(*) FROM contactos) AS contactos, (SELECT COUNT(*) FROM mensajes) AS mensajes, (SELECT COUNT(*) FROM hallazgos) AS hallazgos"

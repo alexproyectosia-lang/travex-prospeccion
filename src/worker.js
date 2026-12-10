@@ -414,7 +414,7 @@ async function ingesta(request, env) {
   const b = await leerJSON(request);
   if (!b?.agente) return error('Falta agente');
   const incidencias = [];
-  let n = 0;
+  let n = 0; let duplicados = 0; let hNuevos = 0;
   for (const p of b.prospectos || []) {
     if (!p.empresa) { incidencias.push('Prospecto sin empresa'); continue; }
     for (const [k, v] of Object.entries(p)) if (textoSospechoso(v)) incidencias.push(`Texto sospechoso en ${k}: ${String(v).slice(0, 40)}`);
@@ -427,9 +427,15 @@ async function ingesta(request, env) {
     await asegurarOportunidad(db, e.id, producto, { eje: p.eje, competidor: p.competidor, senal: p.senal, siguiente_accion: p.siguiente_accion });
     let fuenteId = null;
     if (p.fuente_url || p.fuente) {
-      const f = await db.prepare(`INSERT INTO fuentes (url, descripcion, tipo, consultado) VALUES (?,?,?,?)`).bind(p.fuente_url ?? null, p.fuente ?? 'Fuente del agente', p.fuente_tipo ?? 'otro', p.consultado ?? new Date().toISOString().slice(0, 10)).run();
-      fuenteId = f.meta.last_row_id;
+      const desc = p.fuente ?? 'Fuente del agente';
+      const previa = await uno(db, `SELECT id FROM fuentes WHERE COALESCE(url, '') = ? AND descripcion = ?`, p.fuente_url ?? '', desc);
+      if (previa) fuenteId = previa.id;
+      else {
+        const f = await db.prepare(`INSERT INTO fuentes (url, descripcion, tipo, consultado) VALUES (?,?,?,?)`).bind(p.fuente_url ?? null, desc, p.fuente_tipo ?? 'otro', p.consultado ?? new Date().toISOString().slice(0, 10)).run();
+        fuenteId = f.meta.last_row_id;
+      }
     }
+    let nuevo = false;
     let contactoId = null;
     if (p.persona) {
       const previo = p.email ? await uno(db, `SELECT id FROM contactos WHERE lower(email) = lower(?)`, p.email) : await uno(db, `SELECT id FROM contactos WHERE empresa_id = ? AND nombre = ?`, e.id, p.persona);
@@ -438,31 +444,37 @@ async function ingesta(request, env) {
         const estado = ESTADOS_EMAIL.includes(p.email_estado) ? p.email_estado : p.email ? 'sin_verificar' : 'sin_correo';
         const c = await db.prepare(`INSERT INTO contactos (empresa_id, nombre, cargo, area, relacion_mexico, email, email_estado, perfil_url, fuente_id, rol, siguiente_accion, pipeline, producto) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
           .bind(e.id, p.persona, p.cargo ?? null, p.area ?? null, p.relacion_mexico ?? null, p.email ?? null, estado, p.perfil_url ?? null, fuenteId, p.rol ?? 'principal', p.siguiente_accion ?? null, ['apollo_verificado', 'publicado_empresa'].includes(estado) ? 'por_contactar' : 'investigar', producto).run();
-        contactoId = c.meta.last_row_id; n++;
+        contactoId = c.meta.last_row_id; n++; nuevo = true;
       }
     }
     if (p.asunto && p.cuerpo) {
       const ya = await uno(db, `SELECT id FROM mensajes WHERE empresa_id = ? AND asunto = ?`, e.id, p.asunto);
-      if (!ya) await db.prepare(`INSERT INTO mensajes (empresa_id, contacto_id, destinatario, asunto, cuerpo, producto) VALUES (?,?,?,?,?,?)`).bind(e.id, contactoId, p.email ?? null, p.asunto, p.cuerpo, producto).run();
+      if (!ya) { await db.prepare(`INSERT INTO mensajes (empresa_id, contacto_id, destinatario, asunto, cuerpo, producto) VALUES (?,?,?,?,?,?)`).bind(e.id, contactoId, p.email ?? null, p.asunto, p.cuerpo, producto).run(); nuevo = true; }
     }
-    await registrarActividad(db, { empresa_id: e.id, contacto_id: contactoId, tipo: 'agente', detalle: `${b.agente}: ${p.senal || p.siguiente_accion || 'registro'}`, autor: b.agente });
+    if (nuevo) await registrarActividad(db, { empresa_id: e.id, contacto_id: contactoId, tipo: 'agente', detalle: `${b.agente}: ${p.senal || p.siguiente_accion || 'registro'}`, autor: b.agente });
+    else duplicados++;
   }
   for (const h of b.hallazgos || []) {
     if (!h.empresa || !h.titulo || !['cliente_nuevo', 'competencia'].includes(h.tipo)) { incidencias.push('Hallazgo incompleto'); continue; }
     const e = await uno(db, `SELECT id FROM empresas WHERE nombre = ?`, h.empresa);
     const prodH = h.producto ?? b.producto;
     if (prodH && !PRODUCTOS.includes(prodH)) incidencias.push(`Producto desconocido «${prodH}» en hallazgo ${h.empresa}; se usó travex`);
+    const fechaH = h.fecha ?? new Date().toISOString().slice(0, 10);
+    // Idempotente: el mismo hallazgo (día, tipo, empresa, título, producto) no se duplica
+    if (await uno(db, `SELECT id FROM hallazgos WHERE fecha = ? AND tipo = ? AND empresa = ? AND titulo = ? AND producto = ?`, fechaH, h.tipo, h.empresa, h.titulo, prodValido(prodH))) { duplicados++; continue; }
+    hNuevos++;
     await db.prepare(`INSERT INTO hallazgos (fecha, tipo, empresa, empresa_id, titulo, detalle, sector, competidor, evidencia, fuente_url, fuente, agente, producto) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(h.fecha ?? new Date().toISOString().slice(0, 10), h.tipo, h.empresa, e?.id ?? null, h.titulo, h.detalle ?? null, h.sector ?? null, h.competidor ?? null, ['alta', 'media', 'indicio', 'historico'].includes(h.evidencia) ? h.evidencia : null, h.fuente_url ?? null, h.fuente ?? null, b.agente, prodValido(prodH)).run();
+      .bind(fechaH, h.tipo, h.empresa, e?.id ?? null, h.titulo, h.detalle ?? null, h.sector ?? null, h.competidor ?? null, ['alta', 'media', 'indicio', 'historico'].includes(h.evidencia) ? h.evidencia : null, h.fuente_url ?? null, h.fuente ?? null, b.agente, prodValido(prodH)).run();
     if (e) await asegurarOportunidad(db, e.id, prodH, { eje: h.tipo === 'competencia' ? 'competencia' : 'nuevo', competidor: h.competidor });
   }
   for (const h of b.competencia || []) {
     if (!h.competidor || !h.hallazgo) continue;
+    if (await uno(db, `SELECT id FROM competencia WHERE competidor = ? AND hallazgo = ?`, h.competidor, h.hallazgo)) { duplicados++; continue; }
     await db.prepare(`INSERT INTO competencia (competidor, hallazgo, url, fecha, relevancia) VALUES (?,?,?,?,?)`).bind(h.competidor, h.hallazgo, h.url ?? null, h.fecha ?? new Date().toISOString().slice(0, 10), h.relevancia ?? null).run();
   }
   await db.prepare(`INSERT INTO ejecuciones (agente, inicio, fin, estado, modo, resultados, resumen, incidencias, payload) VALUES (?,?,datetime('now'),?,?,?,?,?,?)`)
-    .bind(b.agente, b.inicio ?? new Date().toISOString(), incidencias.length ? 'parcial' : (b.estado ?? 'ok'), 'plataforma', n + (b.competencia?.length || 0) + (b.hallazgos?.length || 0), b.resumen ?? null, [...(b.incidencias || []), ...incidencias].join('\n') || null, JSON.stringify(b).slice(0, 100000)).run();
-  return json({ ok: true, contactos_nuevos: n, incidencias });
+    .bind(b.agente, b.inicio ?? new Date().toISOString(), incidencias.length ? 'parcial' : (b.estado ?? 'ok'), 'plataforma', n + hNuevos, b.resumen ?? null, [...(b.incidencias || []), ...incidencias].join('\n') || null, JSON.stringify(b).slice(0, 100000)).run();
+  return json({ ok: true, contactos_nuevos: n, hallazgos_nuevos: hNuevos, duplicados, incidencias });
 }
 
 export default {
