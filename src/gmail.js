@@ -7,7 +7,8 @@
 
 const SCOPES = ['https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/gmail.readonly'];
 const LIMITE_DIARIO = 30;              // tope de envíos por día (entregabilidad)
-const SEGUIMIENTO_DIAS = [3, 7];       // seguimiento 1 a los 3 días y 2 a los 7 días del primer correo
+// Días hábiles entre un toque y el siguiente: toques en los días 0, 3, 7 y 14 del primer correo (guía de correos 2026-12-10)
+const SEGUIMIENTO_DIAS = [3, 4, 7];
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 const err = (msg, status = 400) => json({ ok: false, error: msg }, status);
 const ahoraSQL = (d = new Date()) => d.toISOString().slice(0, 19).replace('T', ' ');
@@ -202,6 +203,21 @@ async function revisarHilos(env) {
   return { hilos: hilos.length, nuevos };
 }
 
+// Texto de cada toque de seguimiento (mismo hilo, 50 palabras o menos, sin «solo doy seguimiento»).
+// Redacción neutra (sin tú/usted) para que sirva igual con gerentes y directores; Alex lo revisa antes de aprobar.
+export function textoSeguimiento(paso, { nombre, empresa } = {}) {
+  const pila = String(nombre || '').trim().split(/\s+/)[0];
+  const saludo = pila ? `Hola, ${pila}:` : 'Hola:';
+  const emp = String(empresa || '').trim() || 'su empresa';
+  const firma = 'Alejandro Gutiérrez\nDirector Comercial, Travex · Onecard';
+  const cuerpos = {
+    1: `Para hacerlo concreto: un ingeniero paga el hotel, le toma foto al ticket al salir y Travex recupera el CFDI. La factura queda ligada al cargo y entra al ERP ya conciliada. Nadie persigue tickets en el cierre.\n\n¿Lo vemos con un caso real en 15 minutos?`,
+    2: `Una pregunta que suele abrir los ojos: ¿cuántos cargos o anticipos de ${emp} cerraron el mes pasado sin CFDI? Ese gasto hoy no se deduce, y es justo el que Travex recupera desde la foto del ticket.\n\nSi sirve, mando un ejemplo de cómo queda conciliado en el ERP.`,
+    3: `Cierro el tema por ahora. Si los viáticos y la conciliación de tarjetas en ${emp} los ve otra persona, con su nombre me basta para escribirle.`,
+  };
+  return cuerpos[paso] ? `${saludo}\n\n${cuerpos[paso]}\n\n${firma}` : null;
+}
+
 // Crea borradores de seguimiento cuando vence el plazo (requieren aprobación de Alex; no se envían solos)
 async function crearSeguimientos(env) {
   const db = env.DB;
@@ -209,9 +225,8 @@ async function crearSeguimientos(env) {
     AND m.paso_secuencia < ? AND NOT EXISTS (SELECT 1 FROM mensajes s WHERE s.gmail_thread_id = m.gmail_thread_id AND s.paso_secuencia = m.paso_secuencia + 1)`).bind(SEGUIMIENTO_DIAS.length).all()).results;
   for (const m of vencidos) {
     const paso = m.paso_secuencia + 1;
-    const cuerpo = paso === 1
-      ? 'Hola,\n\nTe escribo de nuevo por si mi correo anterior se perdió entre tus pendientes. ¿Tendrías 20 minutos esta semana o la próxima para platicarlo?\n\nSaludos,\nAlejandro Gutiérrez'
-      : 'Hola,\n\nNo quiero saturar tu bandeja: si no es prioridad o hay otra persona que vea estos temas, con gusto le escribo a ella. Si prefieres que no te vuelva a contactar, solo dímelo.\n\nSaludos,\nAlejandro Gutiérrez';
+    const datos = await db.prepare(`SELECT c.nombre AS persona, e.nombre AS empresa FROM empresas e LEFT JOIN contactos c ON c.id = ? WHERE e.id = ?`).bind(m.contacto_id ?? -1, m.empresa_id).first();
+    const cuerpo = textoSeguimiento(paso, { nombre: datos?.persona, empresa: datos?.empresa });
     await db.batch([
       db.prepare(`INSERT INTO mensajes (empresa_id, contacto_id, destinatario, asunto, cuerpo, estado, envio_estado, canal, gmail_thread_id, paso_secuencia, requiere_revision) VALUES (?,?,?,?,?,'borrador','pendiente','gmail',?,?,1)`)
         .bind(m.empresa_id, m.contacto_id, m.destinatario, `Re: ${m.asunto.replace(/^re:\s*/i, '')}`, cuerpo, m.gmail_thread_id, paso),
