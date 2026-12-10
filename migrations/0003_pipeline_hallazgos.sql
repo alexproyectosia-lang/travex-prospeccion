@@ -93,7 +93,7 @@ FROM competencia c;
 INSERT INTO hallazgos (fecha, tipo, empresa, empresa_id, titulo, detalle, sector, evidencia, fuente_url, fuente, agente, estado)
 SELECT '2026-12-10', 'cliente_nuevo', e.nombre, e.id,
        CASE WHEN e.etapa = 'listo' THEN 'Contacto de Finanzas con correo publicado' ELSE 'Emisora BMV: contacto de canalización' END,
-       COALESCE(e.notas, '') || CASE WHEN e.siguiente_accion IS NOT NULL THEN 'Siguiente acción: ' || e.siguiente_accion ELSE '' END,
+       COALESCE(e.notas || ' ', '') || CASE WHEN e.siguiente_accion IS NOT NULL THEN 'Siguiente acción: ' || e.siguiente_accion ELSE '' END,
        e.sector, 'alta',
        (SELECT f.url FROM contactos c JOIN fuentes f ON f.id = c.fuente_id WHERE c.empresa_id = e.id LIMIT 1),
        'Ficha de emisora BMV', 'prospeccion_diaria', CASE WHEN e.etapa = 'pausa' THEN 'descartado' ELSE 'convertido' END
