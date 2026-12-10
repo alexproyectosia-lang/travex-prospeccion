@@ -18,6 +18,16 @@ async function cf(ruta, opts = {}) {
 }
 const salida = (k, v) => { console.log(`${k}=${k.includes('AUD') ? v.slice(0, 6) + '…' : v}`); if (GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, `${k}=${v}\n`); };
 
+// 0) Protección: la cuenta debe ser exclusiva de Travex. Si tiene Workers o bases de otros proyectos, se detiene.
+const cuenta = await fetch(`https://api.cloudflare.com/client/v4/accounts/${A}`, { headers: { authorization: `Bearer ${T}` } }).then((r) => r.json()).then((d) => d.result?.name).catch(() => null);
+console.log(`Cuenta de Cloudflare: ${cuenta || '(sin permiso para leer el nombre)'}`);
+const ajenosW = (await cf('/workers/scripts')).map((w) => w.id).filter((n) => n !== WORKER);
+const ajenosD = (await cf('/d1/database')).map((d) => d.name).filter((n) => n !== DB);
+if (ajenosW.length || ajenosD.length) {
+  console.error(`ALTO: esta cuenta tiene recursos de otros proyectos (Workers: ${ajenosW.join(', ') || '—'}; D1: ${ajenosD.join(', ') || '—'}). Travex debe ir en una cuenta exclusiva. No se modificó nada.`);
+  process.exit(1);
+}
+
 // 1) Base D1
 let db = (await cf(`/d1/database?name=${DB}`)).find((d) => d.name === DB);
 if (!db) { db = await cf('/d1/database', { method: 'POST', body: { name: DB } }); console.log('Base D1 creada'); }
