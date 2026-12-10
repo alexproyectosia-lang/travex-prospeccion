@@ -51,6 +51,13 @@ try { org = await cf('/access/organizations'); } catch (e) {
 }
 salida('ACCESS_TEAM_DOMAIN', `https://${org.auth_domain}`);
 
+// 3b) Inicio de sesión con código de un solo uso enviado al correo
+const idps = await cf('/access/identity_providers');
+if (!idps.some((i) => i.type === 'onetimepin')) {
+  await cf('/access/identity_providers', { method: 'POST', body: { name: 'Código por correo', type: 'onetimepin', config: {} } });
+  console.log('Inicio de sesión por código de correo activado');
+} else console.log('Inicio de sesión por código de correo ya activo');
+
 // 4) Aplicación de Access solo para el correo autorizado
 const apps = await cf('/access/apps');
 let app = apps.find((a) => a.domain === host);

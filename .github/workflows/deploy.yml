@@ -40,7 +40,11 @@ jobs:
         run: npx wrangler deploy --var ACCESS_TEAM_DOMAIN:${{ steps.cf.outputs.ACCESS_TEAM_DOMAIN }} --var ACCESS_AUD:${{ steps.cf.outputs.ACCESS_AUD }}
       - name: Comprobar que la URL está protegida
         run: |
-          code=$(curl -s -o /dev/null -w "%{http_code}" "https://${{ steps.cf.outputs.HOST }}/api/hoy")
-          echo "Respuesta sin sesión: $code"
+          for i in 1 2 3 4 5 6 7 8; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "https://${{ steps.cf.outputs.HOST }}/api/hoy")
+            loc=$(curl -s -o /dev/null -w "%{redirect_url}" "https://${{ steps.cf.outputs.HOST }}/")
+            echo "Intento $i · respuesta sin sesión: $code · redirige a: $loc"
+            [ "$code" != "404" ] && break; sleep 20
+          done
           if [ "$code" = "200" ]; then echo "ERROR: la API responde sin sesión"; exit 1; fi
           echo "URL privada: https://${{ steps.cf.outputs.HOST }}"
