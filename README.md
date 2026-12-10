@@ -24,6 +24,18 @@ Herramienta diaria de Alejandro Gutiérrez (Onecard / Travex) para encontrar a q
 - `hallazgos`: lo que encuentran los agentes cada día, separado en `cliente_nuevo` y `competencia`, con evidencia (alta, media, indicio, histórico) y fuente. Un hallazgo se convierte en cuenta con un clic. Los agentes los envían en `POST /api/ingesta` dentro de `"hallazgos": [{"tipo","empresa","titulo","detalle","sector","competidor","evidencia","fuente_url","fuente"}]`.
 - Ganchos de correo (migración 0003): `mensajes.envio_estado`, `canal`, `direccion`, `gmail_message_id`, `gmail_thread_id`, `paso_secuencia`, `aprobado_en`, `aprobado_por`, `programado_para`, `error_envio` y la tabla `eventos_correo`.
 
+## Campañas por producto (migración 0007)
+- Productos: `travex` (gastos y viáticos; Finanzas, Tesorería, Contraloría), `despensa` (Onecard Despensa; RH y Compensaciones) y `combustible` (Onecard Combustible; Flotilla, Operaciones, Compras).
+- `contactos.producto`, `mensajes.producto` y `hallazgos.producto` (por defecto `travex`). Tabla `oportunidades`: una por empresa y producto (`UNIQUE(empresa_id, producto)`) con etapa, eje (`nuevo` o `competencia`), competidor, señal y siguiente acción. Si una empresa tiene más de una, es venta cruzada.
+- Agentes: en `POST /api/ingesta` manden `"producto"` a nivel raíz (aplica a todo) o en cada prospecto o hallazgo; también `"eje"` y `"competidor"` en prospectos. Ejemplo:
+  ```json
+  {"agente":"agente_despensa","producto":"despensa",
+   "hallazgos":[{"tipo":"competencia","empresa":"…","titulo":"Vacante de RH menciona vales Edenred","competidor":"Edenred","evidencia":"media","fuente_url":"https://…","fuente":"OCC"}],
+   "prospectos":[{"empresa":"…","persona":"…","cargo":"Gerente de Compensaciones","eje":"competencia","competidor":"Edenred","email":"…","email_estado":"publicado_empresa","fuente_url":"…"}]}
+  ```
+  Un producto desconocido se guarda como `travex` y queda como incidencia de la ejecución.
+- Importador de Apollo: campo `producto` en el cuerpo o columna «Producto» en el CSV.
+
 ## Respaldos
 - `GET /api/exportar` (botón en Agentes) descarga todo en JSON.
 - `npm run backup` exporta la base remota a SQL (`backups/`).

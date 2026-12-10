@@ -33,6 +33,10 @@ const ETQ_ENVIO = { pendiente: ['Sin aprobar', ''], aprobado: ['Aprobado', 'pri'
 let confirmar = 0;
 function dobleClic(que) { if (Date.now() - confirmar < 4000) { confirmar = 0; return true; } confirmar = Date.now(); aviso(`Vuelve a pulsar para ${que}`); return false; }
 const confirmarEnvio = (m) => dobleClic(`enviar a ${m.correo || 'el destinatario'}`);
+const PRODUCTOS = { travex: ['Travex', 'Gastos y viáticos', 'Finanzas, Tesorería y Contraloría'], despensa: ['Despensa', 'Onecard Despensa', 'RH y Compensaciones'], combustible: ['Combustible', 'Onecard Combustible', 'Flotilla, Operaciones y Compras'] };
+const prodChip = (p) => p ? `<span class="prod ${esc(p)}" title="${esc(PRODUCTOS[p]?.[1] || p)}">${esc(PRODUCTOS[p]?.[0] || p)}</span>` : '';
+const ejeChip = (e, comp) => e === 'competencia' ? `<span class="eje comp" title="Cliente de la competencia${comp ? ': ' + esc(comp) : ''}">Competencia${comp ? ' · ' + esc(comp) : ''}</span>` : `<span class="eje nuevo" title="Cliente nuevo">Nuevo</span>`;
+const selProducto = (id, actual, todos = false) => `<select id="${id}">${todos ? `<option value="">Todos los productos</option>` : ''}${Object.entries(PRODUCTOS).map(([k, [t]]) => `<option value="${k}" ${k === actual ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
 const EVID = { alta: ['Evidencia alta', 'ok'], media: ['Evidencia media', 'pri'], indicio: ['Indicio', 'warn'], historico: ['Histórico', 'warn'] };
 const chip = (m, k) => { const [t, c] = m[k] || [k || '—', '']; return `<span class="chip ${c}">${esc(t)}</span>`; };
 const fecha = (s) => s ? esc(String(s).slice(0, 16).replace('T', ' ')) : '—';
@@ -129,11 +133,12 @@ async function abrirContacto(id, recargar) {
   const caj = abrirCajon(`
     <div class="cab"><div class="fila"><h3 class="crece">${esc(c.nombre)}</h3>${prio(c.prioridad)}<button type="button" id="cerrar-c" class="btn-chico">Cerrar</button></div>
       <div><a href="#cuenta/${c.empresa_id}">${esc(c.empresa)}</a> · ${esc(c.cargo || 'Cargo sin confirmar')}</div>
-      <div class="fila mt8">${c.email ? `<span>${esc(c.email)}</span>` : ''}${chip(ETQ_EMAIL, c.email_estado)}${c.listo ? '<span class="chip ok">Listo para contactar</span>' : ''}</div></div>
+      <div class="fila mt8">${c.email ? `<span>${esc(c.email)}</span>` : ''}${chip(ETQ_EMAIL, c.email_estado)}${c.listo ? '<span class="chip ok">Listo para contactar</span>' : ''}</div>
+      <div class="fila mt8">${prodChip(c.producto)}${ejeChip(c.eje, c.competidor)}${c.productos_empresa > 1 ? '<span class="eje cruzada">Venta cruzada</span>' : ''}</div></div>
     <div class="sec"><p class="titulo-sec">Mover a</p><div class="mover">${PIPE.map(([k, t]) => `<button type="button" data-mover="${k}" class="${k === c.pipeline ? 'actual' : ''}">${esc(t)}</button>`).join('')}</div></div>
     <div class="sec"><p class="titulo-sec">Próxima acción</p>
       <label class="campo">Qué sigue<input id="c-acc" value="${esc(c.siguiente_accion || '')}" placeholder="Ej. Llamar el martes para confirmar reunión"></label>
-      <div class="fila"><label class="campo crece">Fecha<input type="date" id="c-fecha" value="${esc((c.siguiente_fecha || '').slice(0, 10))}"></label><label class="campo">Prioridad<input type="number" id="c-prio" min="0" max="100" value="${c.prioridad ?? ''}"></label></div>
+      <div class="fila"><label class="campo">Producto${selProducto('c-prod', c.producto)}</label><label class="campo crece">Fecha<input type="date" id="c-fecha" value="${esc((c.siguiente_fecha || '').slice(0, 10))}"></label><label class="campo">Prioridad<input type="number" id="c-prio" min="0" max="100" value="${c.prioridad ?? ''}"></label></div>
       <div class="fila"><button type="button" class="btn-pri" id="c-guardar">Guardar</button>
         ${borrador ? `<button type="button" data-msg="${borrador.id}">Ver correo</button>` : ''}
         ${borrador && c.email ? `<a class="btn btn-sec" href="${esc(mailto(c.email, borrador.asunto, borrador.cuerpo))}" target="_blank" rel="noopener noreferrer">Abrir en Gmail (onecard)</a>` : ''}</div></div>
@@ -149,7 +154,7 @@ async function abrirContacto(id, recargar) {
     try { await api(`/contactos/${id}`, { method: 'PATCH', body: { pipeline: b.dataset.mover } }); aviso(`Movido a ${PIPE_N[b.dataset.mover]}`); refrescar(); } catch (e) { aviso(e.message); }
   });
   $('#c-guardar', caj).onclick = async () => {
-    try { await api(`/contactos/${id}`, { method: 'PATCH', body: { siguiente_accion: $('#c-acc').value, siguiente_fecha: $('#c-fecha').value, prioridad: $('#c-prio').value } }); aviso('Próxima acción guardada'); refrescar(); } catch (e) { aviso(e.message); }
+    try { await api(`/contactos/${id}`, { method: 'PATCH', body: { siguiente_accion: $('#c-acc').value, siguiente_fecha: $('#c-fecha').value, prioridad: $('#c-prio').value, ...($('#c-prod').value !== c.producto ? { producto: $('#c-prod').value } : {}) } }); aviso('Próxima acción guardada'); refrescar(); } catch (e) { aviso(e.message); }
   };
   $('#c-add', caj).onclick = async () => { const t = $('#c-nota').value.trim(); if (!t) return; await api(`/contactos/${id}/actividades`, { method: 'POST', body: { detalle: t } }); refrescar(); };
   enlazarMensajes(caj, refrescar);
@@ -160,7 +165,7 @@ function tablaMensajes(filas) {
   if (!filas.length) return vacio('No hay registros con estos filtros.');
   return `<div class="tabla-env responsive"><table><thead><tr><th>Empresa</th><th>Persona</th><th>Cargo</th><th>Correo directo</th><th>Estado</th><th>Fuente</th><th>Asunto</th></tr></thead><tbody>
   ${filas.map((r) => `<tr class="${r.listo ? 'listo' : ''}">
-    <td data-l="Empresa"><a href="#cuenta/${r.empresa_id}">${esc(r.empresa)}</a>${r.listo ? '<br><span class="chip ok">Listo</span>' : ''}</td>
+    <td data-l="Empresa"><a href="#cuenta/${r.empresa_id}">${esc(r.empresa)}</a><div class="fila mt6">${prodChip(r.producto)}${r.listo ? '<span class="chip ok">Listo</span>' : ''}</div></td>
     <td data-l="Persona">${r.contacto_id ? `<button type="button" class="btn-link" data-contacto="${r.contacto_id}">${esc(r.persona || '—')}</button>` : '—'}${r.rol && r.rol !== 'principal' ? ` <span class="chip">${esc(r.rol === 'canalizacion' ? 'Canalización' : 'Referencia')}</span>` : ''}</td>
     <td data-l="Cargo">${esc(r.cargo || '—')}</td>
     <td data-l="Correo">${r.correo ? `${esc(r.correo)}<br>${chip(ETQ_EMAIL, r.email_estado)}` : '<span class="chip warn">Sin correo directo</span>'}</td>
@@ -208,6 +213,11 @@ V.inicio = async () => {
       <a class="btn" href="#hallazgos">◉ Hallazgos del día</a>
     </div>
   </section>
+  <p class="titulo-sec">Campañas</p>
+  <div class="fila3">${d.campanas.map((c) => `<a class="tarjeta borde op-${esc(c.producto)}" href="#pipeline?producto=${esc(c.producto)}">
+      <div class="fila">${prodChip(c.producto)}<span class="mut">${esc(PRODUCTOS[c.producto][2])}</span></div>
+      <div class="fila mt8 campana"><div><div class="cifra">${c.listos}</div><div class="sub">listos</div></div><div><div class="cifra">${c.en_pipeline}</div><div class="sub">en pipeline</div></div><div><div class="cifra">${c.hallazgos_nuevos}</div><div class="sub">hallazgos nuevos</div></div></div>
+      <div class="sub">${c.cuentas} cuenta${c.cuentas === 1 ? '' : 's'} · ${c.contactados} contactado${c.contactados === 1 ? '' : 's'}</div></a>`).join('')}</div>
   <div class="fila3">
     <a class="tarjeta borde" href="#pipeline"><p class="titulo-sec">Listos para escribir</p><div class="cifra">${d.listos.length}</div><div class="sub">${contactados} contactados de ${metaLote} en el lote</div><div class="progreso"><i data-ancho="${avance}"></i></div></a>
     <div class="tarjeta borde verde"><p class="titulo-sec">Próximo seguimiento</p>${d.pendientes[0] ? `<b>${esc(d.pendientes[0].nombre)}</b><div class="sub">${esc(d.pendientes[0].empresa)} · ${esc(fCorta(d.pendientes[0].siguiente_fecha))}</div><p>${esc(d.pendientes[0].siguiente_accion || '')}</p><button type="button" class="btn-chico btn-sec" data-contacto="${d.pendientes[0].id}">Abrir</button>` : '<p class="sub">Sin seguimientos vencidos. Al marcar un correo como enviado, el seguimiento se agenda solo a 3 días hábiles.</p>'}</div>
@@ -216,7 +226,7 @@ V.inicio = async () => {
   <div class="fila2">
     <div class="tarjeta"><p class="titulo-sec">Agenda de hoy</p><div class="lista">
       ${d.pendientes.map((c) => `<div class="item" data-contacto="${c.id}"><div class="cuerpo-i"><b>${esc(c.nombre)} · ${esc(c.empresa)}</b><span class="mut">${esc(c.siguiente_accion || 'Seguimiento')}</span></div><span class="der ${vencida(c.siguiente_fecha) ? 'vencida' : ''}">${esc(fCorta(c.siguiente_fecha))}</span></div>`).join('')}
-      ${d.listos.map((l) => `<div class="item"><input type="checkbox" data-enviado="${l.contacto_id}" title="Marcar como enviado"><div class="cuerpo-i" data-contacto="${l.contacto_id}"><b>Escribir a ${esc(l.nombre)} · ${esc(l.empresa)}</b><button type="button" class="btn-link" data-msg="${l.mensaje_id}">${esc(l.asunto)}</button></div><span class="der">${chip(ETQ_EMAIL, l.email_estado)}</span></div>`).join('')}
+      ${d.listos.map((l) => `<div class="item"><input type="checkbox" data-enviado="${l.contacto_id}" title="Marcar como enviado"><div class="cuerpo-i" data-contacto="${l.contacto_id}"><b>${prodChip(l.producto)} Escribir a ${esc(l.nombre)} · ${esc(l.empresa)}</b><button type="button" class="btn-link" data-msg="${l.mensaje_id}">${esc(l.asunto)}</button></div><span class="der">${chip(ETQ_EMAIL, l.email_estado)}</span></div>`).join('')}
       ${!d.pendientes.length && !d.listos.length ? vacio('Nada en la agenda de hoy.') : ''}
       <p class="mut">Marca la casilla cuando envíes el correo: pasa a «Correo enviado» y se agenda el seguimiento.</p>
     </div></div>
@@ -240,20 +250,26 @@ V.inicio = async () => {
   });
 };
 
-V.pipeline = async () => {
-  const filas = await api('/pipeline');
+V.pipeline = async (_, qs) => {
+  const prod = new URLSearchParams(qs || '').get('producto') || '';
+  const todasFilas = await api('/pipeline');
+  const filas = todasFilas.filter((c) => !prod || c.producto === prod);
   vista.innerHTML = `<div class="saludo"><div><h1>Pipeline de contactos</h1><p>Arrastra una tarjeta a otra columna o ábrela para moverla, agendar la próxima acción y ver su historial. El semáforo de prioridad (alta, media, baja) ordena a quién escribir primero.</p></div></div>
-  <div class="filtros"><input type="search" id="pq" placeholder="Filtrar por persona, empresa o cargo"><label class="fila mut"><input type="checkbox" id="pcorreo"> Solo con correo directo</label><label class="fila mut"><input type="checkbox" id="pcerr"> Mostrar cerrados</label></div>
+  <div class="pestanas">${[['', 'Todos'], ...Object.entries(PRODUCTOS).map(([k, [t]]) => [k, t])].map(([k, t]) => `<button type="button" data-prod="${k}" class="${k === prod ? 'activo' : ''}">${k ? prodChip(k) : esc(t)} <span class="mut">${todasFilas.filter((c) => !k || c.producto === k).length}</span></button>`).join('')}</div>
+  ${prod ? `<p class="mut">${esc(PRODUCTOS[prod][1])} · comprador: ${esc(PRODUCTOS[prod][2])}</p>` : ''}
+  <div class="filtros"><input type="search" id="pq" placeholder="Filtrar por persona, empresa o cargo"><select id="peje"><option value="">Nuevos y competencia</option><option value="nuevo">Solo clientes nuevos</option><option value="competencia">Solo clientes de la competencia</option></select><label class="fila mut"><input type="checkbox" id="pcorreo"> Solo con correo directo</label><label class="fila mut"><input type="checkbox" id="pcerr"> Mostrar cerrados</label></div>
   <div class="kanban" id="kanban"></div>`;
   const pintar = () => {
     const q = $('#pq').value.toLowerCase(); const conCorreo = $('#pcorreo').checked; const cerr = $('#pcerr').checked;
-    const ok = (c) => (!q || `${c.nombre} ${c.empresa} ${c.cargo}`.toLowerCase().includes(q)) && (!conCorreo || c.email);
+    const eje = $('#peje').value;
+    const ok = (c) => (!q || `${c.nombre} ${c.empresa} ${c.cargo}`.toLowerCase().includes(q)) && (!conCorreo || c.email) && (!eje || c.eje === eje);
     const cols = PIPE.filter(([k]) => !CERRADOS.includes(k)).map(([k, t]) => [k, t, filas.filter((c) => c.pipeline === k && ok(c))]);
     if (cerr) cols.push(['cerrados', 'Cerrados', filas.filter((c) => CERRADOS.includes(c.pipeline) && ok(c))]);
     $('#kanban').innerHTML = cols.map(([k, t, l]) => `<section class="columna c-${k}" data-col="${k}"><header><span>${esc(t)}</span><b>${l.length}</b></header><div class="tarjetas">
       ${l.map((c) => `<article class="kcard" draggable="true" data-contacto="${c.id}" data-id="${c.id}">
         <div class="t"><b>${esc(c.nombre)}</b>${prio(c.prioridad)}</div>
         <div class="emp">${esc(c.empresa)}</div><div class="mut">${esc(c.cargo || '')}</div>
+        <div class="fila mt6">${prodChip(c.producto)}${ejeChip(c.eje, c.competidor)}${c.productos_empresa > 1 ? '<span class="eje cruzada" title="La empresa tiene oportunidades en varios productos">Venta cruzada</span>' : ''}</div>
         <div class="fila mt6">${chip(ETQ_EMAIL, c.email_estado)}${c.listo ? '<span class="chip ok">Listo</span>' : ''}${CERRADOS.includes(c.pipeline) ? `<span class="chip bad">${esc(PIPE_N[c.pipeline])}</span>` : ''}</div>
         ${c.siguiente_accion ? `<div class="acc">${esc(c.siguiente_accion)}${c.siguiente_fecha ? ` · <span class="${vencida(c.siguiente_fecha) ? 'vencida' : ''}">${esc(fCorta(c.siguiente_fecha))}</span>` : ''}</div>` : ''}
       </article>`).join('') || '<p class="mut p4">Vacío</p>'}</div></section>`).join('');
@@ -273,7 +289,9 @@ V.pipeline = async () => {
       };
     });
   };
-  const recargar = async () => { const n = await api('/pipeline'); filas.splice(0, filas.length, ...n); pintar(); };
+  const recargar = async () => { const n = (await api('/pipeline')).filter((c) => !prod || c.producto === prod); filas.splice(0, filas.length, ...n); pintar(); };
+  $$('[data-prod]').forEach((b) => b.onclick = () => { location.hash = b.dataset.prod ? `pipeline?producto=${b.dataset.prod}` : 'pipeline'; });
+  $('#peje').onchange = pintar;
   $('#pq').oninput = pintar; $('#pcorreo').onchange = pintar; $('#pcerr').onchange = pintar;
   pintar();
 };
@@ -285,11 +303,12 @@ V.correos = async (params) => {
     <input type="search" id="q" placeholder="Buscar empresa, persona, cargo, correo o asunto" value="${esc(p.get('q') || '')}">
     <select id="estado"><option value="">Todos los estados</option>${Object.entries(ETQ_MSG).map(([k, [t]]) => `<option value="${k}" ${p.get('estado') === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
     <select id="correo"><option value="">Con y sin correo</option><option value="con" ${p.get('correo') === 'con' ? 'selected' : ''}>Con correo directo</option><option value="sin" ${p.get('correo') === 'sin' ? 'selected' : ''}>Sin correo directo</option></select>
+    <select id="producto"><option value="">Todos los productos</option>${Object.entries(PRODUCTOS).map(([k, [t]]) => `<option value="${k}" ${p.get('producto') === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
     <label class="fila mut"><input type="checkbox" id="listos" ${p.get('listos') === '1' ? 'checked' : ''}> Solo listos</label>
   </div><div id="res"><p class="cargando">Cargando…</p></div>`;
   const cargar = async () => {
     const qs = new URLSearchParams();
-    for (const k of ['q', 'estado', 'correo']) if ($(`#${k}`).value) qs.set(k, $(`#${k}`).value);
+    for (const k of ['q', 'estado', 'correo', 'producto']) if ($(`#${k}`).value) qs.set(k, $(`#${k}`).value);
     if ($('#listos').checked) qs.set('listos', '1');
     history.replaceState(null, '', `#correos${qs.toString() ? '?' + qs : ''}`);
     const filas = await api(`/mensajes?${qs}`);
@@ -297,24 +316,26 @@ V.correos = async (params) => {
     enlazarMensajes($('#res'), cargar); enlazarContactos($('#res'), cargar);
   };
   let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(cargar, 250); };
-  ['estado', 'correo', 'listos'].forEach((k) => $(`#${k}`).onchange = cargar);
+  ['estado', 'correo', 'listos', 'producto'].forEach((k) => $(`#${k}`).onchange = cargar);
   await cargar();
 };
 
 V.cuentas = async () => {
   const filas = await api('/empresas');
   vista.innerHTML = `<div class="saludo"><div><h1>Cuentas</h1><p>${filas.length} empresas. Abre una para ver plantas, contactos, evidencia e historial.</p></div></div>
-  <div class="filtros"><input type="search" id="q" placeholder="Buscar cuenta, sector o lote"><select id="et"><option value="">Todas las etapas</option>${Object.entries(ETAPAS).map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select></div>
-  <div class="tabla-env responsive"><table><thead><tr><th>Empresa</th><th>Sector</th><th>Etapa</th><th>Contactos</th><th>Última interacción</th><th>Siguiente acción</th></tr></thead><tbody id="tb"></tbody></table></div>`;
+  <div class="filtros"><input type="search" id="q" placeholder="Buscar cuenta, sector o lote">${selProducto('cprod', '', true)}<label class="fila mut"><input type="checkbox" id="ccruz"> Solo venta cruzada</label><select id="et"><option value="">Todas las etapas</option>${Object.entries(ETAPAS).map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select></div>
+  <div class="tabla-env responsive"><table><thead><tr><th>Empresa</th><th>Productos</th><th>Sector</th><th>Etapa</th><th>Contactos</th><th>Última interacción</th><th>Siguiente acción</th></tr></thead><tbody id="tb"></tbody></table></div>`;
   const pintar = () => {
-    const q = $('#q').value.toLowerCase(); const et = $('#et').value;
-    $('#tb').innerHTML = filas.filter((e) => (!q || `${e.nombre} ${e.sector} ${e.lote}`.toLowerCase().includes(q)) && (!et || e.etapa === et)).map((e) => `<tr class="${e.listos ? 'listo' : ''}">
+    const q = $('#q').value.toLowerCase(); const et = $('#et').value; const pr = $('#cprod').value; const cz = $('#ccruz').checked;
+    const ops = (e) => (e.productos || '').split(',').filter(Boolean).map((x) => x.split(':'));
+    $('#tb').innerHTML = filas.filter((e) => (!q || `${e.nombre} ${e.sector} ${e.lote}`.toLowerCase().includes(q)) && (!et || e.etapa === et) && (!pr || ops(e).some(([p]) => p === pr)) && (!cz || ops(e).length > 1)).map((e) => `<tr class="${e.listos ? 'listo' : ''}">
       <td data-l="Empresa"><a href="#cuenta/${e.id}"><b>${esc(e.nombre)}</b></a><br><span class="mut">${esc(e.lote || '')}</span></td>
+      <td data-l="Productos"><div class="fila">${ops(e).map(([p, ej]) => prodChip(p) + (ej === 'competencia' ? '<span class="eje comp">Comp.</span>' : '')).join('')}${ops(e).length > 1 ? '<span class="eje cruzada">Venta cruzada</span>' : ''}</div></td>
       <td data-l="Sector">${esc(e.sector || '—')}</td><td data-l="Etapa"><span class="chip pri">${esc(ETAPAS[e.etapa] || e.etapa)}</span></td>
       <td data-l="Contactos">${e.contactos}${e.listos ? ` · <span class="chip ok">${e.listos} listo${e.listos > 1 ? 's' : ''}</span>` : ''}</td>
       <td data-l="Última">${fecha(e.ultima_interaccion)}</td><td data-l="Acción">${esc(e.siguiente_accion || '—')}</td></tr>`).join('');
   };
-  $('#q').oninput = pintar; $('#et').onchange = pintar; pintar();
+  $('#q').oninput = pintar; $('#et').onchange = pintar; $('#cprod').onchange = pintar; $('#ccruz').onchange = pintar; pintar();
 };
 
 V.cuenta = async (id) => {
@@ -336,10 +357,22 @@ V.cuenta = async (id) => {
       ${d.competencia.length ? `<p class="titulo-sec mt14">Evidencia de competencia</p>${d.competencia.map((c) => `<p class="mut">${esc(c.hallazgo)} ${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">fuente</a>` : ''}</p>`).join('')}` : ''}
     </div>
   </div>
+  <h2 class="titulo-sec">Oportunidades por producto ${d.oportunidades.length > 1 ? '<span class="eje cruzada">Venta cruzada</span>' : ''}</h2>
+  <div class="fila3">${d.oportunidades.map((o) => `<div class="tarjeta borde op-${esc(o.producto)}" data-op="${o.id}">
+      <div class="fila">${prodChip(o.producto)}${ejeChip(o.eje, o.competidor)}<span class="mut crece">${o.contactos} contacto${o.contactos === 1 ? '' : 's'}${o.listos ? ` · ${o.listos} listo${o.listos > 1 ? 's' : ''}` : ''}</span></div>
+      <div class="fila mt8"><label class="campo">Etapa<select data-f="etapa">${Object.entries(ETAPAS).map(([k, t]) => `<option value="${k}" ${k === o.etapa ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+        <label class="campo">Eje<select data-f="eje"><option value="nuevo" ${o.eje === 'nuevo' ? 'selected' : ''}>Cliente nuevo</option><option value="competencia" ${o.eje === 'competencia' ? 'selected' : ''}>De la competencia</option></select></label></div>
+      <label class="campo">Competidor<input data-f="competidor" value="${esc(o.competidor || '')}" placeholder="Edenred, Sí Vale, Clara…"></label>
+      <label class="campo">Siguiente acción<input data-f="siguiente_accion" value="${esc(o.siguiente_accion || '')}"></label>
+      <div class="fila"><label class="campo crece">Fecha<input type="date" data-f="siguiente_fecha" value="${esc((o.siguiente_fecha || '').slice(0, 10))}"></label><button type="button" class="btn-pri btn-chico" data-guardar-op="${o.id}">Guardar</button></div>
+      <a class="btn btn-chico btn-sec" href="#pipeline?producto=${esc(o.producto)}">Ver pipeline ${esc(PRODUCTOS[o.producto]?.[0] || '')}</a>
+    </div>`).join('')}
+    ${Object.keys(PRODUCTOS).some((k) => !d.oportunidades.find((o) => o.producto === k)) ? `<div class="tarjeta"><p class="titulo-sec">Agregar producto (venta cruzada)</p><div class="fila"><select id="nuevo-prod">${Object.entries(PRODUCTOS).filter(([k]) => !d.oportunidades.find((o) => o.producto === k)).map(([k, [t, n]]) => `<option value="${k}">${esc(t)} · ${esc(n)}</option>`).join('')}</select><button type="button" class="btn-sec" id="add-prod">Agregar</button></div><p class="mut">Crea una oportunidad para este producto, con su propia etapa y siguiente acción.</p></div>` : ''}
+  </div>
   <h2 class="titulo-sec">Contactos</h2>
   ${d.contactos.length ? `<div class="tabla-env responsive"><table><thead><tr><th>Persona</th><th>Pipeline</th><th>Cargo</th><th>Relación con México</th><th>Correo</th><th>Fuente</th><th>Siguiente acción</th></tr></thead><tbody>
   ${d.contactos.map((c) => `<tr class="${c.listo ? 'listo' : ''}"><td data-l="Persona"><button type="button" class="btn-link" data-contacto="${c.id}">${esc(c.nombre || '—')}</button>${c.rol !== 'principal' ? ` <span class="chip">${esc(c.rol === 'canalizacion' ? 'Canalización' : 'Referencia')}</span>` : ''}${c.sede ? `<div class="mut">${esc(c.sede)}</div>` : ''}</td>
-    <td data-l="Pipeline"><span class="chip pri">${esc(PIPE_N[c.pipeline] || c.pipeline)}</span></td>
+    <td data-l="Pipeline"><div class="fila">${prodChip(c.producto)}<span class="chip pri">${esc(PIPE_N[c.pipeline] || c.pipeline)}</span></div></td>
     <td data-l="Cargo">${esc(c.cargo || '—')}</td><td data-l="México">${esc(c.relacion_mexico || 'Sin confirmar')}</td>
     <td data-l="Correo">${c.email ? esc(c.email) + '<br>' : ''}${chip(ETQ_EMAIL, c.email_estado)}</td>
     <td data-l="Fuente">${fuente(c)}</td><td data-l="Acción">${esc(c.siguiente_accion || '—')}</td></tr>`).join('')}
@@ -352,23 +385,32 @@ V.cuenta = async (id) => {
   enlazarMensajes(vista, re); enlazarContactos(vista, re);
   $('#guardar-e').onclick = async () => { try { await api(`/empresas/${id}`, { method: 'PATCH', body: { etapa: $('#etapa').value, siguiente_accion: $('#accion').value, siguiente_fecha: $('#afecha').value } }); aviso('Cuenta actualizada'); re(); } catch (x) { aviso(x.message); } };
   $('#add-nota').onclick = async () => { const t = $('#nota').value.trim(); if (!t) return; await api(`/empresas/${id}/actividades`, { method: 'POST', body: { detalle: t } }); re(); };
+  $$('[data-guardar-op]').forEach((b) => b.onclick = async () => {
+    const card = b.closest('[data-op]'); const body = {};
+    $$('[data-f]', card).forEach((el) => { body[el.dataset.f] = el.value; });
+    try { await api(`/oportunidades/${b.dataset.guardarOp}`, { method: 'PATCH', body }); aviso('Oportunidad actualizada'); re(); } catch (x) { aviso(x.message); }
+  });
+  if ($('#add-prod')) $('#add-prod').onclick = async () => { try { await api(`/empresas/${id}/oportunidades`, { method: 'POST', body: { producto: $('#nuevo-prod').value } }); aviso('Producto agregado'); re(); } catch (x) { aviso(x.message); } };
 };
 
 V.hallazgos = async (params) => {
   const p = new URLSearchParams(params || '');
   const tipo = p.get('tipo') || 'cliente_nuevo';
-  const base = await api('/hallazgos');
+  const prod = p.get('producto') || '';
+  const pq = prod ? `&producto=${encodeURIComponent(prod)}` : '';
+  const base = await api(`/hallazgos?x=1${pq}`);
   const dia = p.get('fecha') || base.dias[0]?.fecha || HOY();
-  const d = await api(`/hallazgos?fecha=${encodeURIComponent(dia)}`);
+  const d = await api(`/hallazgos?fecha=${encodeURIComponent(dia)}${pq}`);
+  const ir = (cambios) => { const n = new URLSearchParams({ fecha: dia, tipo, ...(prod ? { producto: prod } : {}), ...cambios }); for (const [k, v] of [...n]) if (!v) n.delete(k); location.hash = `hallazgos?${n}`; };
   const total = d.filas.length; const nuevos = d.filas.filter((h) => h.tipo === 'cliente_nuevo').length; const comp = total - nuevos;
   const sinRev = d.filas.filter((h) => h.estado === 'nuevo').length; const conv = d.filas.filter((h) => h.estado === 'convertido').length;
   const maxC = Math.max(1, ...base.competidores.map((c) => c.n));
   vista.innerHTML = `<div class="saludo"><div><h1>Hallazgos diarios</h1><p>Lo que encontraron los agentes, con su fuente. Convierte un hallazgo en cuenta para empezar a prospectarla.</p></div>
-    <label class="campo">Día<select id="hdia">${base.dias.map((x) => `<option value="${esc(x.fecha)}" ${x.fecha === dia ? 'selected' : ''}>${esc(fCorta(x.fecha))} · ${x.clientes_nuevos + x.competencia} hallazgos</option>`).join('') || `<option>${esc(dia)}</option>`}</select></label></div>
+    <div class="fila"><label class="campo">Producto${selProducto('hprod', prod, true)}</label><label class="campo">Día<select id="hdia">${base.dias.map((x) => `<option value="${esc(x.fecha)}" ${x.fecha === dia ? 'selected' : ''}>${esc(fCorta(x.fecha))} · ${x.clientes_nuevos + x.competencia} hallazgos</option>`).join('') || `<option>${esc(dia)}</option>`}</select></label></div></div>
   <div class="fila4">
     <div class="tarjeta borde"><p class="titulo-sec">Hallazgos del día</p><div class="cifra">${total}</div><div class="sub">${esc(fCorta(dia))}</div></div>
-    <a class="tarjeta borde teal" href="#hallazgos?tipo=cliente_nuevo&fecha=${esc(dia)}"><p class="titulo-sec">Clientes nuevos</p><div class="cifra">${nuevos}</div><div class="sub">empresas con señal y contacto</div></a>
-    <a class="tarjeta borde ambar" href="#hallazgos?tipo=competencia&fecha=${esc(dia)}"><p class="titulo-sec">Clientes de la competencia</p><div class="cifra">${comp}</div><div class="sub">usan Concur, Mendel, Clara…</div></a>
+    <a class="tarjeta borde teal" href="#hallazgos?tipo=cliente_nuevo&fecha=${esc(dia)}${prod ? '&producto=' + esc(prod) : ''}"><p class="titulo-sec">Clientes nuevos</p><div class="cifra">${nuevos}</div><div class="sub">empresas con señal y contacto</div></a>
+    <a class="tarjeta borde ambar" href="#hallazgos?tipo=competencia&fecha=${esc(dia)}${prod ? '&producto=' + esc(prod) : ''}"><p class="titulo-sec">Clientes de la competencia</p><div class="cifra">${comp}</div><div class="sub">usan Concur, Mendel, Clara…</div></a>
     <div class="tarjeta borde verde"><p class="titulo-sec">Por revisar</p><div class="cifra">${sinRev}</div><div class="sub">${conv} ya convertidos en cuenta</div></div>
   </div>
   <div class="fila2">
@@ -379,17 +421,18 @@ V.hallazgos = async (params) => {
     </div>
     <div>
       <div class="tarjeta"><p class="titulo-sec">Competidores detectados (histórico)</p><div class="barras">${base.competidores.map((c) => `<div class="b"><b>${esc(c.competidor)}</b><span class="pista"><i data-ancho="${(c.n / maxC) * 100}"></i></span><em class="mut">${c.n}</em></div>`).join('') || vacio('Sin datos.')}</div></div>
-      <div class="tarjeta mt16"><p class="titulo-sec">Últimos días</p><div class="lista">${base.dias.map((x) => `<a class="item" href="#hallazgos?fecha=${esc(x.fecha)}&tipo=${tipo}"><div class="cuerpo-i"><b>${esc(fCorta(x.fecha))}</b><span class="mut">${x.clientes_nuevos} clientes nuevos · ${x.competencia} de la competencia</span></div><span class="der">${x.sin_revisar ? `<span class="chip warn">${x.sin_revisar} por revisar</span>` : ''}</span></a>`).join('')}</div></div>
+      <div class="tarjeta mt16"><p class="titulo-sec">Últimos días</p><div class="lista">${base.dias.map((x) => `<a class="item" href="#hallazgos?fecha=${esc(x.fecha)}&tipo=${tipo}${prod ? '&producto=' + esc(prod) : ''}"><div class="cuerpo-i"><b>${esc(fCorta(x.fecha))}</b><span class="mut">${x.clientes_nuevos} clientes nuevos · ${x.competencia} de la competencia</span></div><span class="der">${x.sin_revisar ? `<span class="chip warn">${x.sin_revisar} por revisar</span>` : ''}</span></a>`).join('')}</div></div>
     </div>
   </div>`;
   anchos();
-  $('#hdia').onchange = () => { location.hash = `hallazgos?fecha=${$('#hdia').value}&tipo=${tipo}`; };
-  $$('[data-tipo]').forEach((b) => b.onclick = () => { location.hash = `hallazgos?fecha=${dia}&tipo=${b.dataset.tipo}`; });
+  $('#hdia').onchange = () => ir({ fecha: $('#hdia').value });
+  $('#hprod').onchange = () => ir({ producto: $('#hprod').value, fecha: '' });
+  $$('[data-tipo]').forEach((b) => b.onclick = () => ir({ tipo: b.dataset.tipo }));
   const pintar = () => {
     const q = $('#hq').value.toLowerCase(); const est = $('#hest').value;
     const l = d.filas.filter((h) => (tipo === 'todos' || h.tipo === tipo) && (!est || h.estado === est) && (!q || `${h.empresa} ${h.titulo} ${h.detalle} ${h.competidor}`.toLowerCase().includes(q)));
     $('#hlista').innerHTML = l.map((h) => `<div class="hallazgo ${h.tipo}"><div class="marca-t"></div><div class="cuerpo-h">
-      <div class="fila"><h4 class="crece"><button type="button" class="btn-link" data-hallazgo="${h.id}">${esc(h.empresa)}</button></h4>${chip(EVID, h.evidencia)}${h.estado !== 'nuevo' ? `<span class="chip">${esc({ revisado: 'Revisado', convertido: 'En cuentas', descartado: 'Descartado' }[h.estado])}</span>` : '<span class="chip warn">Por revisar</span>'}</div>
+      <div class="fila"><h4 class="crece"><button type="button" class="btn-link" data-hallazgo="${h.id}">${esc(h.empresa)}</button></h4>${prodChip(h.producto)}${chip(EVID, h.evidencia)}${h.estado !== 'nuevo' ? `<span class="chip">${esc({ revisado: 'Revisado', convertido: 'En cuentas', descartado: 'Descartado' }[h.estado])}</span>` : '<span class="chip warn">Por revisar</span>'}</div>
       <div><b>${esc(h.titulo)}</b>${h.competidor ? ` · <span class="mut">${esc(h.competidor)}</span>` : ''}${h.sector ? ` · <span class="mut">${esc(h.sector)}</span>` : ''}</div>
       <p>${esc((h.detalle || '').slice(0, 220))}${(h.detalle || '').length > 220 ? '…' : ''}</p>
       <div class="fila">${h.fuente_url ? `<a class="btn btn-chico" href="${esc(h.fuente_url)}" target="_blank" rel="noopener noreferrer">Ver fuente</a>` : ''}
@@ -405,7 +448,7 @@ V.hallazgos = async (params) => {
 };
 function detalleHallazgo(h) {
   abrirCajon(`<div class="cab"><div class="fila"><h3 class="crece">${esc(h.empresa)}</h3><button type="button" class="btn-chico" id="cerrar-h">Cerrar</button></div>
-    <div class="fila">${chip(EVID, h.evidencia)}<span class="chip ${h.tipo === 'competencia' ? 'warn' : 'pri'}">${h.tipo === 'competencia' ? 'Cliente de la competencia' : 'Cliente nuevo'}</span><span class="mut">${esc(fCorta(h.fecha))} · agente ${esc(h.agente || '—')}</span></div></div>
+    <div class="fila">${prodChip(h.producto)}${chip(EVID, h.evidencia)}<span class="chip ${h.tipo === 'competencia' ? 'warn' : 'pri'}">${h.tipo === 'competencia' ? 'Cliente de la competencia' : 'Cliente nuevo'}</span><span class="mut">${esc(fCorta(h.fecha))} · agente ${esc(h.agente || '—')}</span></div></div>
     <div class="sec"><p class="titulo-sec">Hallazgo</p><p><b>${esc(h.titulo)}</b></p><p>${esc(h.detalle || '')}</p>${h.competidor ? `<p><b>Competidor:</b> ${esc(h.competidor)}</p>` : ''}${h.sector ? `<p><b>Sector:</b> ${esc(h.sector)}</p>` : ''}</div>
     <div class="sec"><p class="titulo-sec">Fuente</p>${h.fuente_url ? `<p><a href="${esc(h.fuente_url)}" target="_blank" rel="noopener noreferrer">${esc(h.fuente || h.fuente_url)}</a></p><p class="mut">${esc(h.fuente_url)}</p>` : vacio('Sin URL de fuente.')}</div>
     <div class="sec"><p class="titulo-sec">Siguiente paso</p>${h.empresa_id ? `<a class="btn btn-pri" href="#cuenta/${h.empresa_id}">Abrir cuenta</a>` : `<button type="button" class="btn-pri" id="h-conv">Convertir en cuenta</button>`}</div>`);
@@ -462,8 +505,8 @@ V.agentes = async (_, qs) => {
 };
 
 V.importar = async () => {
-  vista.innerHTML = `<div class="saludo"><div><h1>Importar de Apollo</h1><p>Exporta personas desde el portal de Apollo como CSV y súbelo aquí. Primero verás una vista previa; nada se guarda hasta que la apliques.</p></div></div>
-  <div class="tarjeta"><div class="fila"><input type="file" id="archivo" accept=".csv,text/csv"><button type="button" id="previa" class="btn-sec">Vista previa</button><button type="button" id="aplicar" class="btn-pri" disabled>Aplicar importación</button></div><div id="resultado" class="mt14"></div></div>`;
+  vista.innerHTML = `<div class="saludo"><div><h1>Importar de Apollo</h1><p>Elige la campaña, exporta personas desde el portal de Apollo como CSV y súbelo aquí. Una columna «Producto» en el CSV manda sobre la campaña elegida. Primero verás una vista previa; nada se guarda hasta que la apliques.</p></div></div>
+  <div class="tarjeta"><div class="fila"><label class="campo">Campaña${selProducto('iprod', 'travex')}</label><input type="file" id="archivo" accept=".csv,text/csv"><button type="button" id="previa" class="btn-sec">Vista previa</button><button type="button" id="aplicar" class="btn-pri" disabled>Aplicar importación</button></div><div id="resultado" class="mt14"></div></div>`;
   let csv = ''; let nombre = '';
   $('#archivo').onchange = async () => { const f = $('#archivo').files[0]; csv = f ? await f.text() : ''; nombre = f?.name || ''; $('#aplicar').disabled = true; $('#resultado').innerHTML = f ? `<p class="mut">${esc(f.name)} · ${Math.max(0, csv.trim().split('\n').length - 1)} filas</p>` : ''; };
   const tabla = (t, filas, cols, clase = '') => filas?.length ? `<h2 class="titulo-sec">${esc(t)} (${filas.length})</h2><div class="tabla-env responsive ${clase}"><table><thead><tr>${cols.map(([, n]) => `<th>${esc(n)}</th>`).join('')}</tr></thead><tbody>${filas.map((f) => `<tr>${cols.map(([k, n]) => { const v = f[k]; return `<td data-l="${esc(n)}">${esc(Array.isArray(v) ? v.join(', ') : v && typeof v === 'object' ? JSON.stringify(v) : v ?? '—')}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>` : '';
@@ -481,7 +524,7 @@ V.importar = async () => {
     if (!csv) return aviso('Elige un archivo CSV');
     $('#resultado').innerHTML = '<p class="cargando">Procesando…</p>';
     try {
-      const resp = await fetch('/api/importar/apollo', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json; charset=utf-8' }, body: JSON.stringify({ csv, archivo: nombre, aplicar }) });
+      const resp = await fetch('/api/importar/apollo', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json; charset=utf-8' }, body: JSON.stringify({ csv, archivo: nombre, aplicar, producto: $('#iprod').value }) });
       const r = await resp.json().catch(() => ({}));
       if (resp.status === 422) { $('#resultado').innerHTML = `<div class="tarjeta borde rojo"><p class="titulo-sec">Faltan columnas obligatorias</p><p>${(r.faltan || []).map((c) => `<span class="chip bad">${esc(c)}</span>`).join(' ')}</p>${r.encabezados ? `<p class="mut">Columnas del archivo: ${esc(r.encabezados.join(', '))}</p>` : ''}</div>`; $('#aplicar').disabled = true; return; }
       if (!resp.ok) throw new Error(r.error || `Error ${resp.status}`);
@@ -502,7 +545,7 @@ $('#buscar').oninput = () => {
     const d = await api(`/buscar?q=${encodeURIComponent(q)}`);
     const g = (t, l, f) => l.length ? `<div class="grupo">${t}</div>${l.map(f).join('')}` : '';
     r.innerHTML = g('Cuentas', d.empresas, (e) => `<a href="#cuenta/${e.id}"><b>${esc(e.nombre)}</b> <span class="mut">${esc(e.sector || '')}</span></a>`)
-      + g('Contactos', d.contactos, (c) => `<a href="#" data-bc="${c.id}"><b>${esc(c.nombre)}</b> <span class="mut">${esc(c.empresa)} · ${esc(PIPE_N[c.pipeline] || '')}</span></a>`)
+      + g('Contactos', d.contactos, (c) => `<a href="#" data-bc="${c.id}"><b>${esc(c.nombre)}</b> ${prodChip(c.producto)} <span class="mut">${esc(c.empresa)} · ${esc(PIPE_N[c.pipeline] || '')}</span></a>`)
       + g('Correos', d.mensajes, (m) => `<a href="#" data-bm="${m.id}">${esc(m.asunto)} <span class="mut">${esc(m.empresa)}</span></a>`)
       + g('Hallazgos', d.hallazgos, (h) => `<a href="#hallazgos?fecha=${esc(h.fecha)}&tipo=${esc(h.tipo)}">${esc(h.empresa)} <span class="mut">${esc(h.titulo)}</span></a>`) || '<p class="mut p8">Sin resultados</p>';
     r.hidden = false;
@@ -529,6 +572,7 @@ async function router() {
     else if (v === 'hallazgos') await V.hallazgos(qs || '');
     else if (v === 'cuenta') await V.cuenta(Number(arg));
     else if (v === 'agentes') await V.agentes(arg, qs);
+    else if (v === 'pipeline') await V.pipeline(arg, qs);
     else if (V[v]) await V[v](arg);
     else await V.inicio();
   } catch (e) { vista.innerHTML = `<p class="vacio">No se pudo cargar: ${esc(e.message)}</p>`; }

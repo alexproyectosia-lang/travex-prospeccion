@@ -201,3 +201,14 @@ a.item{text-decoration:none;color:inherit}a.item:hover{background:var(--hover)}
 .semaforo.media{background:var(--ambar-s);color:var(--ambar);border-color:color-mix(in srgb,var(--ambar) 25%,transparent)}
 .semaforo.baja{background:var(--hover);color:var(--mut);border-color:var(--linea)}
 [data-tema=oscuro] .semaforo.alta{color:#4ade80}[data-tema=oscuro] .semaforo.media{color:#fbbf24}
+/* Productos y ejes */
+.prod{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:800;letter-spacing:.02em;padding:2px 9px;border-radius:6px;white-space:nowrap;color:#fff}
+.prod::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.7;background:#fff}
+.prod.travex{background:#1d3fd8}.prod.despensa{background:#7a3db8}.prod.combustible{background:#d9480f}
+.eje{display:inline-flex;align-items:center;font-size:11px;font-weight:700;padding:1px 8px;border-radius:99px;white-space:nowrap;border:1px solid var(--linea);color:var(--mut);background:var(--card)}
+.eje.comp{border-color:#d49b00;color:var(--ambar);background:var(--ambar-s)}
+.eje.cruzada{border-color:#7a3db8;color:#7a3db8;background:color-mix(in srgb,#7a3db8 10%,transparent)}
+[data-tema=oscuro] .eje.cruzada{color:#c9a3f5;border-color:#a06ad9}
+.tarjeta.borde.op-travex{border-left-color:#1d3fd8}.tarjeta.borde.op-despensa{border-left-color:#7a3db8}.tarjeta.borde.op-combustible{border-left-color:#d9480f}
+.campana{gap:22px}.campana .cifra{font-size:28px}
+.pestanas .prod{font-size:11px}
