@@ -59,10 +59,22 @@ export async function autenticar(request, env) {
 }
 
 // Los agentes programados escriben con un token propio (secreto INGEST_TOKEN), solo en /api/ingesta.
+// Tolera lo que suele colarse al copiar y pegar: espacios, saltos de línea, comillas,
+// un prefijo «INGEST_TOKEN=» o «Bearer » de más (en el secreto o en la cabecera).
+export function normalizarToken(v) {
+  let t = String(v || '').trim();
+  for (let i = 0; i < 3; i++) {
+    const antes = t;
+    t = t.replace(/^(export\s+)?INGEST_TOKEN\s*[=:]\s*/i, '').replace(/^bearer\s+/i, '').replace(/^["'`]+|["'`]+$/g, '').trim();
+    if (t === antes) break;
+  }
+  return t.replace(/\s+/g, '');
+}
+
 export function autenticarAgente(request, env) {
-  const h = request.headers.get('Authorization') || '';
-  if (!env.INGEST_TOKEN || env.INGEST_TOKEN.length < 32) return false;
-  const esperado = `Bearer ${env.INGEST_TOKEN}`;
+  const esperado = normalizarToken(env.INGEST_TOKEN);
+  if (esperado.length < 32) return false;
+  const h = normalizarToken(request.headers.get('Authorization') || request.headers.get('X-Ingest-Token'));
   if (h.length !== esperado.length) return false;
   let dif = 0;
   for (let i = 0; i < h.length; i++) dif |= h.charCodeAt(i) ^ esperado.charCodeAt(i);

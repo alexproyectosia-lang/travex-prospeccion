@@ -11,6 +11,10 @@ on:
         description: "Probar la ingesta de agentes en producción (envía dos veces y borra los datos de prueba)"
         type: boolean
         default: false
+      sincronizar_token:
+        description: "Poner en el Worker el INGEST_TOKEN guardado en GitHub (limpio de espacios/prefijos)"
+        type: boolean
+        default: false
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -70,6 +74,18 @@ jobs:
           INGEST_TOKEN_GH: ${{ secrets.INGEST_TOKEN }}
         run: |
           f="$RUNNER_TEMP/ingest_token"
+          # Limpia lo que se cuela al copiar: espacios, saltos, comillas, «INGEST_TOKEN=», «Bearer »
+          INGEST_TOKEN_GH=$(printf '%s' "$INGEST_TOKEN_GH" | tr -d '\r\n\t "'"'"'' | sed -E 's/^(export)?INGEST_TOKEN[=:]//I; s/^Bearer//I')
+          if [ -n "$INGEST_TOKEN_GH" ]; then
+            echo "::add-mask::$INGEST_TOKEN_GH"
+            echo "Secreto GitHub INGEST_TOKEN: ${#INGEST_TOKEN_GH} caracteres tras limpiar; huella $(printf '%s' "$INGEST_TOKEN_GH" | sha256sum | cut -c1-8)"
+          else
+            echo "Secreto GitHub INGEST_TOKEN: no está o está vacío"
+          fi
+          if [ "${{ inputs.sincronizar_token }}" = "true" ] && [ -n "$INGEST_TOKEN_GH" ]; then
+            printf '%s' "$INGEST_TOKEN_GH" | npx wrangler secret put INGEST_TOKEN >/dev/null
+            echo "INGEST_TOKEN del Worker sincronizado con el secreto de GitHub"
+          fi
           if npx wrangler secret list --format json 2>/dev/null | grep -q '"INGEST_TOKEN"'; then
             echo "El Worker ya tiene INGEST_TOKEN"
             if [ -n "$INGEST_TOKEN_GH" ]; then printf '%s' "$INGEST_TOKEN_GH" > "$f"; fi
