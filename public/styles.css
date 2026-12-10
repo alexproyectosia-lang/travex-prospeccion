@@ -190,3 +190,4 @@ pre.json{white-space:pre-wrap;font-size:12px;background:var(--hover);padding:12p
 .fila2>*,.fila3>*,.fila4>*{min-width:0}
 a.item{text-decoration:none;color:inherit}a.item:hover{background:var(--hover)}
 .item .cuerpo-i b{overflow-wrap:anywhere}
+.conflictos tbody tr{background:var(--ambar-s)}

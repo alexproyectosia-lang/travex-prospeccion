@@ -423,21 +423,32 @@ V.agentes = async () => {
 };
 
 V.importar = async () => {
-  vista.innerHTML = `<div class="saludo"><div><h1>Importar de Apollo</h1><p>Exporta personas desde el portal de Apollo como CSV y súbelo aquí. Primero verás una vista previa; nada se guarda hasta que lo apliques.</p></div></div>
-  <div class="tarjeta"><div class="fila"><input type="file" id="archivo" accept=".csv,text/csv"><button type="button" id="previa" class="btn-sec">Vista previa</button><button type="button" id="aplicar" class="btn-pri" disabled>Aplicar importación</button></div><div class="mt14" id="resultado"></div></div>`;
-  let csv = '';
-  $('#archivo').onchange = async () => { const f = $('#archivo').files[0]; csv = f ? await f.text() : ''; $('#aplicar').disabled = true; $('#resultado').innerHTML = f ? `<p class="mut">${esc(f.name)} · ${csv.split('\n').length - 1} filas</p>` : ''; };
+  vista.innerHTML = `<div class="saludo"><div><h1>Importar de Apollo</h1><p>Exporta personas desde el portal de Apollo como CSV y súbelo aquí. Primero verás una vista previa; nada se guarda hasta que la apliques.</p></div></div>
+  <div class="tarjeta"><div class="fila"><input type="file" id="archivo" accept=".csv,text/csv"><button type="button" id="previa" class="btn-sec">Vista previa</button><button type="button" id="aplicar" class="btn-pri" disabled>Aplicar importación</button></div><div id="resultado" class="mt14"></div></div>`;
+  let csv = ''; let nombre = '';
+  $('#archivo').onchange = async () => { const f = $('#archivo').files[0]; csv = f ? await f.text() : ''; nombre = f?.name || ''; $('#aplicar').disabled = true; $('#resultado').innerHTML = f ? `<p class="mut">${esc(f.name)} · ${Math.max(0, csv.trim().split('\n').length - 1)} filas</p>` : ''; };
+  const tabla = (t, filas, cols, clase = '') => filas?.length ? `<h2 class="titulo-sec">${esc(t)} (${filas.length})</h2><div class="tabla-env responsive ${clase}"><table><thead><tr>${cols.map(([, n]) => `<th>${esc(n)}</th>`).join('')}</tr></thead><tbody>${filas.map((f) => `<tr>${cols.map(([k, n]) => { const v = f[k]; return `<td data-l="${esc(n)}">${esc(Array.isArray(v) ? v.join(', ') : v && typeof v === 'object' ? JSON.stringify(v) : v ?? '—')}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>` : '';
   const pintar = (r) => {
-    const filas = Array.isArray(r) ? r : r.filas || r.preview || r.vista_previa || null;
-    if (Array.isArray(filas) && filas.length && typeof filas[0] === 'object') {
-      const cols = Object.keys(filas[0]).slice(0, 8);
-      return `${r.resumen ? `<p>${esc(typeof r.resumen === 'string' ? r.resumen : JSON.stringify(r.resumen))}</p>` : ''}<div class="tabla-env"><table><thead><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${filas.map((f) => `<tr>${cols.map((c) => `<td>${esc(typeof f[c] === 'object' ? JSON.stringify(f[c]) : f[c])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
-    }
-    return `<pre class="json">${esc(JSON.stringify(r, null, 2))}</pre>`;
+    const s = r.resumen || {};
+    const T = [['filas', 'Filas', ''], ['empresas_nuevas', 'Empresas nuevas', 'teal'], ['contactos_nuevos', 'Contactos nuevos', 'verde'], ['verificados_apollo', 'Verificados Apollo', 'verde'], ['contactos_actualizados', 'Actualizados', 'teal'], ['sin_cambios', 'Sin cambios', ''], ['duplicados_archivo', 'Duplicados en archivo', 'ambar'], ['conflictos', 'Conflictos', 'ambar'], ['errores', 'Errores', 'rojo']];
+    return `<p class="${r.aplicado ? '' : 'mut'}"><b>${r.aplicado ? 'Importación aplicada.' : 'Vista previa: todavía no se guardó nada.'}</b></p>
+      <div class="fila4">${T.map(([k, n, c]) => `<div class="tarjeta borde ${c}"><p class="titulo-sec">${esc(n)}</p><div class="cifra">${Number(s[k] ?? 0)}</div></div>`).join('')}</div>
+      ${tabla('Contactos nuevos', r.contactos_nuevos, [['nombre', 'Nombre'], ['cargo', 'Cargo'], ['empresa_nombre', 'Empresa'], ['email', 'Correo'], ['email_estado', 'Estado del correo']])}
+      ${tabla('Contactos completados', r.contactos_actualizados, [['persona', 'Persona'], ['campos', 'Campos']])}
+      ${tabla('Conflictos (no se sobrescriben)', r.conflictos, [['persona', 'Persona'], ['campo', 'Campo'], ['actual', 'Actual'], ['apollo', 'Apollo']], 'conflictos')}
+      ${tabla('Errores', r.errores, [['fila', 'Fila'], ['motivo', 'Motivo']])}`;
   };
   const enviar = async (aplicar) => {
     if (!csv) return aviso('Elige un archivo CSV');
-    try { const r = await api('/importar/apollo', { method: 'POST', body: { csv, aplicar } }); $('#resultado').innerHTML = pintar(r); $('#aplicar').disabled = aplicar; if (aplicar) aviso('Importación aplicada'); } catch (e) { $('#resultado').innerHTML = `<p class="vacio">${esc(e.message)}</p>`; }
+    $('#resultado').innerHTML = '<p class="cargando">Procesando…</p>';
+    try {
+      const resp = await fetch('/api/importar/apollo', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json; charset=utf-8' }, body: JSON.stringify({ csv, archivo: nombre, aplicar }) });
+      const r = await resp.json().catch(() => ({}));
+      if (resp.status === 422) { $('#resultado').innerHTML = `<div class="tarjeta borde rojo"><p class="titulo-sec">Faltan columnas obligatorias</p><p>${(r.faltan || []).map((c) => `<span class="chip bad">${esc(c)}</span>`).join(' ')}</p>${r.encabezados ? `<p class="mut">Columnas del archivo: ${esc(r.encabezados.join(', '))}</p>` : ''}</div>`; $('#aplicar').disabled = true; return; }
+      if (!resp.ok) throw new Error(r.error || `Error ${resp.status}`);
+      $('#resultado').innerHTML = pintar(r); $('#aplicar').disabled = !!aplicar || !r.ok;
+      if (aplicar) aviso('Importación aplicada');
+    } catch (e) { $('#resultado').innerHTML = `<p class="vacio">${esc(e.message)}</p>`; $('#aplicar').disabled = true; }
   };
   $('#previa').onclick = () => enviar(false); $('#aplicar').onclick = () => enviar(true);
 };
