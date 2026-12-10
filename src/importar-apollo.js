@@ -1,6 +1,6 @@
 // Importación masiva desde CSV de Apollo: POST /api/importar/apollo con { csv, archivo, lote, aplicar }.
 // Sin aplicar devuelve la vista previa; con aplicar:true escribe en D1. Nunca sobrescribe datos existentes.
-import { parseCSV, mapearEncabezados, planificar } from './apollo-csv.js';
+import { parseCSV, mapearEncabezados, planificar, PRODUCTOS } from './apollo-csv.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 async function todos(db, sql, ...args) { return (await db.prepare(sql).bind(...args).all()).results; }
@@ -9,6 +9,7 @@ async function uno(db, sql, ...args) { return db.prepare(sql).bind(...args).firs
 export async function importarApollo(request, env, usuario) {
   let b; try { b = await request.json(); } catch { return json({ error: 'JSON inválido' }, 400); }
   if (!b?.csv) return json({ error: 'Falta el contenido del CSV' }, 400);
+  if (b.producto != null && !PRODUCTOS.includes(b.producto)) return json({ error: `Producto inválido: usa ${PRODUCTOS.join(', ')}` }, 400);
   if (b.csv.length > 8_000_000) return json({ error: 'Archivo demasiado grande: divídelo en partes de menos de 8 MB' }, 413);
   try {
     const r = await procesar(env.DB, b, usuario);
@@ -27,7 +28,7 @@ export async function procesar(db, b, usuario) {
     empresas: await todos(db, `SELECT id, nombre, ${colsEmp.has('dominio') ? 'dominio' : 'NULL AS dominio'} FROM empresas`),
     contactos: await todos(db, `SELECT id, empresa_id, nombre, cargo, email, email_estado, area, perfil_url, telefono, relacion_mexico, ${colsCt.has('apollo_id') ? 'apollo_id' : 'NULL AS apollo_id'} FROM contactos`),
   };
-  const plan = planificar(registros, mapa, existentes);
+  const plan = planificar(registros, mapa, existentes, { producto: b.producto || 'travex' });
   const muestra = (a) => a.slice(0, 100);
   const vista = { ok: true, aplicado: false, mapa, ignoradas, resumen: plan.resumen,
     empresas_nuevas: muestra(plan.empresas_nuevas.map(({ ref, filas, clave, ...e }) => e)),
@@ -69,9 +70,12 @@ export async function procesar(db, b, usuario) {
     const cols = ['empresa_id', 'nombre', 'cargo', 'area', 'relacion_mexico', 'email', 'email_estado', 'telefono', 'perfil_url', 'fuente_id', 'notas'];
     const vals = [empresaId, c.nombre, c.cargo, c.area, c.relacion_mexico, c.email, c.email_estado, c.telefono, c.perfil_url, fuenteId, c.ubicacion ? `Ubicación (Apollo): ${c.ubicacion}` : null];
     if (colsCt.has('apollo_id')) { cols.push('apollo_id'); vals.push(c.apollo_id); }
+    if (colsCt.has('producto')) { cols.push('producto'); vals.push(c.producto); }
     stmts.push(db.prepare(`INSERT INTO contactos (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(',')})`).bind(...vals));
     stmts.push(db.prepare(`INSERT INTO actividades (empresa_id, tipo, detalle, autor) VALUES (?, 'importacion', ?, ?)`).bind(empresaId, `Apollo CSV (${archivo}): nuevo contacto ${c.nombre}${c.cargo ? `, ${c.cargo}` : ''}`, usuario.email));
   }
+  const hayOportunidades = (await todos(db, `SELECT name FROM sqlite_master WHERE type='table' AND name='oportunidades'`)).length > 0;
+  if (hayOportunidades) for (const o of plan.oportunidades) stmts.push(db.prepare(`INSERT OR IGNORE INTO oportunidades (empresa_id, producto, eje) VALUES (?, ?, 'nuevo')`).bind(o.empresa.id ?? idNueva[o.empresa.nueva], o.producto));
   for (const c of plan.conflictos) stmts.push(db.prepare(`INSERT INTO actividades (contacto_id, empresa_id, tipo, detalle, autor) SELECT id, empresa_id, 'importacion_conflicto', ?, ? FROM contactos WHERE id = ?`).bind(`Apollo CSV (${archivo}) trae otro ${c.campo}: «${c.apollo}» (se conservó «${c.actual}»)`, usuario.email, c.id));
   for (let i = 0; i < stmts.length; i += 80) await db.batch(stmts.slice(i, i + 80));
   const r = plan.resumen;
@@ -79,6 +83,6 @@ export async function procesar(db, b, usuario) {
     .bind(r.errores ? 'parcial' : 'ok', r.contactos_nuevos + r.contactos_actualizados,
       `${archivo}: ${r.filas} filas · ${r.empresas_nuevas} empresas nuevas · ${r.contactos_nuevos} contactos nuevos (${r.verificados_apollo} verificados) · ${r.contactos_actualizados} completados · ${r.duplicados_archivo} duplicados`,
       plan.errores.map((e) => `Fila ${e.fila}: ${e.motivo}`).join('\n') || null).run();
-  return { ...vista, aplicado: true, lote };
+  return { ...vista, aplicado: true, lote, producto: b.producto || 'travex' };
 }
 

@@ -223,13 +223,15 @@ async function crearSeguimientos(env) {
   const db = env.DB;
   const vencidos = (await db.prepare(`SELECT m.* FROM mensajes m WHERE m.envio_estado='enviado' AND m.estado='enviado' AND m.proximo_seguimiento IS NOT NULL AND m.proximo_seguimiento <= datetime('now')
     AND m.paso_secuencia < ? AND NOT EXISTS (SELECT 1 FROM mensajes s WHERE s.gmail_thread_id = m.gmail_thread_id AND s.paso_secuencia = m.paso_secuencia + 1)`).bind(SEGUIMIENTO_DIAS.length).all()).results;
+  // Campañas por producto (migración 0007): el seguimiento hereda el producto del mensaje original
+  const conProducto = 'producto' in (vencidos[0] || {});
   for (const m of vencidos) {
     const paso = m.paso_secuencia + 1;
     const datos = await db.prepare(`SELECT c.nombre AS persona, e.nombre AS empresa FROM empresas e LEFT JOIN contactos c ON c.id = ? WHERE e.id = ?`).bind(m.contacto_id ?? -1, m.empresa_id).first();
     const cuerpo = textoSeguimiento(paso, { nombre: datos?.persona, empresa: datos?.empresa });
     await db.batch([
-      db.prepare(`INSERT INTO mensajes (empresa_id, contacto_id, destinatario, asunto, cuerpo, estado, envio_estado, canal, gmail_thread_id, paso_secuencia, requiere_revision) VALUES (?,?,?,?,?,'borrador','pendiente','gmail',?,?,1)`)
-        .bind(m.empresa_id, m.contacto_id, m.destinatario, `Re: ${m.asunto.replace(/^re:\s*/i, '')}`, cuerpo, m.gmail_thread_id, paso),
+      db.prepare(`INSERT INTO mensajes (empresa_id, contacto_id, destinatario, asunto, cuerpo, estado, envio_estado, canal, gmail_thread_id, paso_secuencia, requiere_revision${conProducto ? ', producto' : ''}) VALUES (?,?,?,?,?,'borrador','pendiente','gmail',?,?,1${conProducto ? ',?' : ''})`)
+        .bind(m.empresa_id, m.contacto_id, m.destinatario, `Re: ${m.asunto.replace(/^re:\s*/i, '')}`, cuerpo, m.gmail_thread_id, paso, ...(conProducto ? [m.producto || 'travex'] : [])),
       db.prepare(`UPDATE mensajes SET proximo_seguimiento=NULL WHERE id=?`).bind(m.id),
       db.prepare(`UPDATE contactos SET pipeline = CASE WHEN pipeline='enviado' THEN 'seguimiento' ELSE pipeline END WHERE id=?`).bind(m.contacto_id ?? -1),
     ]);

@@ -59,7 +59,9 @@ export const MAPEO = {
   telefono_empresa: ['Corporate Phone', 'Company Phone', 'Teléfono', 'Telefono'],
   apollo_id: ['Apollo Contact Id', 'Apollo Person Id', 'Person Id'],
   apollo_cuenta_id: ['Apollo Account Id', 'Account Id'],
+  producto: ['Producto', 'Product', 'Campaña', 'Campana'],
 };
+export const PRODUCTOS = ['travex', 'despensa', 'combustible'];
 const norm = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9#]/g, '');
 
 export function mapearEncabezados(encabezados) {
@@ -119,6 +121,9 @@ export function normalizarRegistro(r, mapa) {
   const empresa = v('empresa');
   const nombre = v('nombre_completo') || [v('nombre_pila'), v('apellido')].filter(Boolean).join(' ') || null;
   if (!empresa) return { error: 'Sin empresa' };
+  const prodTxt = v('producto') ? norm(v('producto')) : null;
+  const producto = prodTxt ? PRODUCTOS.find((p) => prodTxt === p || prodTxt.startsWith(p)) : null;
+  if (prodTxt && !producto) return { error: `Producto desconocido: «${v('producto')}» (usa travex, despensa o combustible)` };
   if (!nombre) return { error: 'Sin nombre de persona' };
   let email = v('email'); email = email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email.toLowerCase() : null;
   const dominioEmail = email ? dominioDe(email) : null;
@@ -132,7 +137,7 @@ export function normalizarRegistro(r, mapa) {
       area: areaDe(v('cargo'), v('departamentos')), perfil_url: v('linkedin'),
       telefono: v('telefono_directo') || v('telefono_movil') || v('telefono_empresa'),
       relacion_mexico: /mexico|méxico/.test(pais) ? `Apollo: ubicado en ${ubic}` : null,
-      ubicacion: ubic, apollo_id: v('apollo_id'),
+      ubicacion: ubic, apollo_id: v('apollo_id'), producto,
     },
   };
 }
@@ -144,7 +149,8 @@ export function normalizarRegistro(r, mapa) {
 // Nunca toca etapa, notas, siguiente_accion, baja ni un email_estado de rebote/baja.
 const RELLENABLES = ['cargo', 'email', 'area', 'perfil_url', 'telefono', 'relacion_mexico', 'apollo_id'];
 
-export function planificar(registros, mapa, existentes) {
+export function planificar(registros, mapa, existentes, opciones = {}) {
+  const productoBase = PRODUCTOS.includes(opciones.producto) ? opciones.producto : 'travex';
   const empPorDominio = new Map(); const empPorClave = new Map();
   for (const e of existentes.empresas) {
     if (e.dominio) empPorDominio.set(e.dominio, e);
@@ -156,7 +162,8 @@ export function planificar(registros, mapa, existentes) {
     if (c.apollo_id) ctPorApollo.set(c.apollo_id, c);
     ctPorNombre.set(`${c.empresa_id}|${norm(c.nombre || '')}`, c);
   }
-  const plan = { empresas_nuevas: [], empresas_dominio: [], contactos_nuevos: [], contactos_actualizados: [], sin_cambios: [], duplicados_archivo: [], conflictos: [], errores: [] };
+  const plan = { empresas_nuevas: [], empresas_dominio: [], contactos_nuevos: [], contactos_actualizados: [], sin_cambios: [], duplicados_archivo: [], conflictos: [], oportunidades: [], errores: [] };
+  const opVistas = new Set();
   const nuevasPorClave = new Map(); const vistos = new Set();
 
   registros.forEach((r, i) => {
@@ -169,6 +176,8 @@ export function planificar(registros, mapa, existentes) {
     if (vistos.has(llave)) { plan.duplicados_archivo.push({ fila: filaN, persona: C.nombre, empresa: E.nombre }); return; }
     vistos.add(llave);
 
+    const producto = C.producto || productoBase;
+    C.producto = producto;
     // Contacto ya conocido por correo o id de Apollo: se queda en su empresa actual
     const previoFuerte = (C.email && ctPorEmail.get(C.email)) || (C.apollo_id && ctPorApollo.get(C.apollo_id)) || null;
     const empPrevio = previoFuerte?.empresa_id ? existentes.empresas.find((x) => x.id === previoFuerte.empresa_id) : null;
@@ -185,6 +194,10 @@ export function planificar(registros, mapa, existentes) {
       nueva.filas.push(filaN);
       ref = { nueva: nueva.ref };
     }
+
+    // Oportunidad empresa × producto (una sola vez por par)
+    const llaveOp = `${ref.id ?? ref.nueva}|${producto}`;
+    if (!opVistas.has(llaveOp)) { opVistas.add(llaveOp); plan.oportunidades.push({ empresa: ref, producto }); }
 
     // Contacto
     const previo = (previoFuerte?.id ? previoFuerte : null) || (ref.id && ctPorNombre.get(`${ref.id}|${norm(C.nombre)}`)) || null;
@@ -214,6 +227,7 @@ export function planificar(registros, mapa, existentes) {
     sin_cambios: plan.sin_cambios.length,
     duplicados_archivo: plan.duplicados_archivo.length,
     conflictos: plan.conflictos.length,
+    oportunidades: plan.oportunidades.length,
     errores: plan.errores.length,
   };
   return plan;

@@ -97,3 +97,13 @@ test('reporta conflictos sin sobrescribir', () => {
   const campos = p.contactos_actualizados[0]?.campos || {};
   assert.ok(!('email' in campos) && !('cargo' in campos) && !('email_estado' in campos));
 });
+test('producto por defecto, por fila y oportunidades únicas', () => {
+  const csv = 'First Name,Last Name,Company Name,Email,Producto\nA,Uno,Lennox México,a@lennox.com,\nB,Dos,Lennox México,b@lennox.com,Despensa\nC,Tres,Lennox,c@lennox.com,despensa\nD,Cuatro,Otra,d@otra.com,gasolina\n';
+  const { encabezados, registros } = parseCSV(csv);
+  const p = planificar(registros, mapearEncabezados(encabezados).mapa, { empresas: [], contactos: [] }, { producto: 'combustible' });
+  assert.deepEqual(p.contactos_nuevos.map((c) => c.producto), ['combustible', 'despensa', 'despensa']);
+  assert.deepEqual(p.oportunidades.map((o) => o.producto), ['combustible', 'despensa']);
+  assert.match(p.errores[0].motivo, /Producto desconocido/);
+  const p2 = planificar(registros.slice(0, 1), mapearEncabezados(encabezados).mapa, { empresas: [], contactos: [] });
+  assert.equal(p2.contactos_nuevos[0].producto, 'travex');
+});
