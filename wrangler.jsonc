@@ -3,6 +3,9 @@
   "name": "travex-prospeccion",
   "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  // Sin URLs de vista previa: solo la URL protegida por Access.
+  "preview_urls": false,
   "assets": {
     "directory": "public",
     "binding": "ASSETS",
