@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { construirMIME, encabezadoUTF8, clasificar, fechaSeguimiento, enVentana } from '../src/gmail.js';
+import { construirMIME, encabezadoUTF8, clasificar, fechaSeguimiento, enVentana, textoSeguimiento } from '../src/gmail.js';
 
 const dec = (raw) => Buffer.from(raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
 const msg = (from, subject, snippet = '', extra = []) => ({ snippet, payload: { headers: [{ name: 'From', value: from }, { name: 'Subject', value: subject }, ...extra] } });
@@ -26,8 +26,20 @@ test('clasifica respuestas, automáticas, rebotes y bajas', () => {
 });
 test('seguimientos en días hábiles a las 9:00 CDMX', () => {
   assert.equal(fechaSeguimiento('2026-12-11 16:00:00', 0), '2026-12-16 15:00:00'); // viernes + 3 hábiles = miércoles
-  assert.equal(fechaSeguimiento('2026-12-11 16:00:00', 1), '2026-12-22 15:00:00');
-  assert.equal(fechaSeguimiento('2026-12-11 16:00:00', 2), null);
+  assert.equal(fechaSeguimiento('2026-12-11 16:00:00', 1), '2026-12-17 15:00:00'); // + 4 hábiles
+  assert.equal(fechaSeguimiento('2026-12-11 16:00:00', 2), '2026-12-22 15:00:00'); // + 7 hábiles
+  assert.equal(fechaSeguimiento('2026-12-11 16:00:00', 3), null);
+});
+test('textos de seguimiento: CFDI desde la foto, ERP, cortos y con nombre', () => {
+  const t1 = textoSeguimiento(1, { nombre: 'Luz María Chávez', empresa: 'KUO' });
+  assert.match(t1, /^Hola, Luz:/); assert.match(t1, /CFDI/); assert.match(t1, /ERP/);
+  assert.match(textoSeguimiento(2, { empresa: 'KUO' }), /^Hola:[\s\S]*KUO/);
+  assert.match(textoSeguimiento(3, { nombre: 'Mario', empresa: 'Simec' }), /Simec/);
+  assert.equal(textoSeguimiento(4), null);
+  for (const p of [1, 2, 3]) {
+    const palabras = textoSeguimiento(p, { nombre: 'Ana', empresa: 'X' }).split('\n\n').slice(1, -1).join(' ').split(/\s+/).length;
+    assert.ok(palabras <= 55, `toque ${p}: ${palabras} palabras`);
+  }
 });
 test('ventana de envío L-V 8 a 18 hora centro', () => {
   assert.ok(enVentana(new Date('2026-12-10T16:00:00Z')));   // jueves 10:00
