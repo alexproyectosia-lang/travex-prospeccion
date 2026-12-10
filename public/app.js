@@ -14,7 +14,9 @@ async function api(ruta, opts = {}) {
 function aviso(t) { const a = $('#aviso'); a.textContent = t; a.classList.add('ver'); clearTimeout(aviso.t); aviso.t = setTimeout(() => a.classList.remove('ver'), 2400); }
 async function copiar(t, que) { try { await navigator.clipboard.writeText(t); aviso(`${que} copiado`); } catch { aviso('No se pudo copiar'); } }
 const anchos = (raiz = vista) => $$('[data-ancho]', raiz).forEach((el) => { el.style.width = `${Math.max(0, Math.min(100, Number(el.dataset.ancho)))}%`; });
-const mailto = (para, asunto, cuerpo) => `mailto:${encodeURIComponent(para || '')}?subject=${encodeURIComponent(asunto || '')}&body=${encodeURIComponent(cuerpo || '')}`;
+// Abre el redactor de Gmail de la cuenta corporativa (no el cliente de correo predeterminado del equipo).
+const CUENTA_GMAIL = 'agutierrez@onecard.mx';
+const mailto = (para, asunto, cuerpo) => `https://mail.google.com/mail/?authuser=${encodeURIComponent(CUENTA_GMAIL)}&view=cm&fs=1&tf=1&to=${encodeURIComponent(para || '')}&su=${encodeURIComponent(asunto || '')}&body=${encodeURIComponent((cuerpo || '').replace(/\r?\n/g, '\r\n'))}`;
 
 // ---------- Catálogos ----------
 const ETQ_EMAIL = { apollo_verificado: ['Verificado Apollo', 'ok'], publicado_empresa: ['Publicado por la empresa', 'ok'], sin_verificar: ['Sin verificar', 'warn'], rebote: ['Rebote', 'bad'], buzon_generico: ['Buzón genérico', 'warn'], formulario: ['Solo formulario', 'warn'], sin_correo: ['Sin correo', ''] };
@@ -37,7 +39,7 @@ const fecha = (s) => s ? esc(String(s).slice(0, 16).replace('T', ' ')) : '—';
 const fCorta = (s) => { if (!s) return ''; const d = new Date(String(s).slice(0, 10) + 'T12:00:00'); return d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }); };
 const fuente = (r) => r.fuente_url ? `<a href="${esc(r.fuente_url)}" target="_blank" rel="noopener noreferrer">${esc(r.fuente || 'Fuente')}</a>${r.fuente_fecha ? ` <span class="mut">(${esc(r.fuente_fecha)})</span>` : ''}` : esc(r.fuente || '—');
 const vacio = (t) => `<p class="vacio">${esc(t)}</p>`;
-const prio = (p) => p == null ? '' : `<span class="prio ${p >= 70 ? 'alta' : ''}" title="Prioridad">${p}</span>`;
+const prio = (p) => p == null ? '' : `<span class="prio ${p >= 70 ? 'alta' : ''}" title="Prioridad de 0 a 100: correo confiable, área objetivo, contacto principal, relación con México y señal comercial">Prioridad ${p}</span>`;
 const vencida = (f) => f && String(f).slice(0, 10) <= HOY();
 
 // ---------- Tema y navegación móvil ----------
@@ -70,7 +72,7 @@ async function abrirMensaje(id, alGuardar) {
     <div class="mut">Estado del correo: ${m.email_estado ? chip(ETQ_EMAIL, m.email_estado) : '—'} · Fuente: ${fuente(m)}</div>
     <label>Asunto <div class="fila"><input name="asunto" class="crece" value="${esc(m.asunto)}"><button type="button" data-c="asunto">Copiar</button></div></label>
     <label>Cuerpo <textarea name="cuerpo">${esc(m.cuerpo)}</textarea></label>
-    <div class="fila"><button type="button" data-c="cuerpo">Copiar cuerpo</button><button type="button" data-c="todo">Copiar todo</button><a class="btn btn-sec" id="abrir-correo" href="#">Abrir en mi correo</a></div>
+    <div class="fila"><button type="button" data-c="cuerpo">Copiar cuerpo</button><button type="button" data-c="todo">Copiar todo</button><a class="btn btn-sec" id="abrir-correo" href="#" target="_blank" rel="noopener noreferrer">Abrir en Gmail (onecard)</a></div>
     <div class="fila">
       <label>Registrar estado <select name="estado">${Object.entries(ETQ_MSG).map(([k, [t]]) => `<option value="${k}" ${k === m.estado ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
       <label>Próximo seguimiento <input type="date" name="proximo_seguimiento" value="${esc((m.proximo_seguimiento || '').slice(0, 10))}"></label>
@@ -83,7 +85,7 @@ async function abrirMensaje(id, alGuardar) {
         ${m.estado === 'borrador' && ['aprobado', 'programado', 'error'].includes(m.envio_estado) ? `<button type="button" class="btn-pri" data-envio="enviar">Enviar ahora</button>` : ''}
         ${['aprobado', 'programado'].includes(m.envio_estado) ? `<button type="button" data-envio="cancelar">Cancelar envío</button>` : ''}
       </div>
-      <p class="mut">Nada se envía sin tu aprobación. Si Gmail no está conectado, usa «Abrir en mi correo» y registra el estado a mano.</p></div>
+      <p class="mut">Nada se envía sin tu aprobación. Si Gmail no está conectado, usa «Abrir en Gmail (onecard)» y registra el estado a mano.</p></div>
     <div class="acciones"><button value="cancel" formnovalidate>Cerrar</button><button type="button" class="btn-pri" id="guardar">Guardar</button></div>`;
   const val = (n) => f.elements[n].value;
   const actMail = () => { $('#abrir-correo', f).href = mailto(val('destinatario'), val('asunto'), val('cuerpo')); };
@@ -129,7 +131,7 @@ async function abrirContacto(id, recargar) {
       <div class="fila"><label class="campo crece">Fecha<input type="date" id="c-fecha" value="${esc((c.siguiente_fecha || '').slice(0, 10))}"></label><label class="campo">Prioridad<input type="number" id="c-prio" min="0" max="100" value="${c.prioridad ?? ''}"></label></div>
       <div class="fila"><button type="button" class="btn-pri" id="c-guardar">Guardar</button>
         ${borrador ? `<button type="button" data-msg="${borrador.id}">Ver correo</button>` : ''}
-        ${borrador && c.email ? `<a class="btn btn-sec" href="${esc(mailto(c.email, borrador.asunto, borrador.cuerpo))}">Abrir en mi correo</a>` : ''}</div></div>
+        ${borrador && c.email ? `<a class="btn btn-sec" href="${esc(mailto(c.email, borrador.asunto, borrador.cuerpo))}" target="_blank" rel="noopener noreferrer">Abrir en Gmail (onecard)</a>` : ''}</div></div>
     <div class="sec"><p class="titulo-sec">Datos y evidencia</p>
       <p><b>Relación con México:</b> ${esc(c.relacion_mexico || 'Sin confirmar')}<br><b>Fuente:</b> ${fuente(c)}${c.perfil_url ? `<br><a href="${esc(c.perfil_url)}" target="_blank" rel="noopener noreferrer">Perfil</a>` : ''}${c.creditos_apollo ? `<br><b>Créditos Apollo usados:</b> ${c.creditos_apollo}` : ''}</p>
       ${c.notas ? `<p class="mut">${esc(c.notas)}</p>` : ''}</div>
@@ -235,7 +237,7 @@ V.inicio = async () => {
 
 V.pipeline = async () => {
   const filas = await api('/pipeline');
-  vista.innerHTML = `<div class="saludo"><div><h1>Pipeline de contactos</h1><p>Arrastra una tarjeta a otra columna o ábrela para moverla, agendar la próxima acción y ver su historial.</p></div></div>
+  vista.innerHTML = `<div class="saludo"><div><h1>Pipeline de contactos</h1><p>Arrastra una tarjeta a otra columna o ábrela para moverla, agendar la próxima acción y ver su historial. La prioridad (0 a 100) ordena a quién escribir primero.</p></div></div>
   <div class="filtros"><input type="search" id="pq" placeholder="Filtrar por persona, empresa o cargo"><label class="fila mut"><input type="checkbox" id="pcorreo"> Solo con correo directo</label><label class="fila mut"><input type="checkbox" id="pcerr"> Mostrar cerrados</label></div>
   <div class="kanban" id="kanban"></div>`;
   const pintar = () => {
