@@ -32,6 +32,8 @@ Columnas que usa Travex (el resto se ignora):
 | Company Name | Departments, City, State, Country |
 | Title, Email | Work Direct Phone, Apollo Contact Id, Industry, # Employees |
 
+**Producto:** en Importar eliges la campaña (Travex, Despensa o Combustible); aplica a todo el archivo. Si el CSV trae una columna «Producto», esa manda fila por fila. Cada empresa importada abre una oportunidad para ese producto (eje «nuevo»).
+
 También acepta encabezados en español (Nombre, Apellido, Cargo, Empresa, Correo…) y CSV de Excel con punto y coma.
 
 ## 4. Cargar en Travex
@@ -47,4 +49,4 @@ Reglas del importador:
 - Reimportar el mismo archivo no duplica nada.
 
 ## API
-`POST /api/importar/apollo` con `{ "csv": "<texto>", "archivo": "lote.csv", "lote": "Apollo 2026-12-10", "aplicar": false }`. Con `aplicar: false` devuelve la vista previa sin escribir; con `true` aplica. Límite 8 MB por archivo.
+`POST /api/importar/apollo` con `{ "csv": "<texto>", "archivo": "lote.csv", "lote": "Apollo 2026-12-10", "producto": "travex", "aplicar": false }`. Con `aplicar: false` devuelve la vista previa sin escribir; con `true` aplica. Límite 8 MB por archivo.
