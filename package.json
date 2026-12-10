@@ -1,0 +1,18 @@
+{
+  "name": "travex-prospeccion",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "seed": "node scripts/build-seed.mjs",
+    "db:local": "wrangler d1 migrations apply travex --local",
+    "dev": "wrangler dev",
+    "test": "node --test test/*.test.mjs",
+    "e2e": "node test/e2e.mjs",
+    "deploy": "wrangler deploy",
+    "backup": "wrangler d1 export travex --remote --output=backups/travex-$(date +%F).sql"
+  },
+  "devDependencies": {
+    "wrangler": "^4.173.0"
+  }
+}

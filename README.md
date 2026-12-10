@@ -1,0 +1,53 @@
+# Travex · plataforma privada de prospección
+
+Herramienta diaria de Alejandro Gutiérrez (Onecard / Travex) para encontrar a quién escribir, preparar correos y dar seguimiento comercial. Proyecto independiente: no comparte código, base, credenciales ni despliegue con PreBorder ni con Adjudika.
+
+## Stack
+- **Cloudflare Workers** (API + interfaz estática, sin framework) · **D1** (SQLite) · **Cloudflare Access** (inicio de sesión).
+- Interfaz en español, escritorio y móvil: Hoy, Correos y borradores, Cuentas, Panel comercial, Agentes e integraciones.
+
+## Acceso
+1. Cloudflare Access protege toda la URL: solo `agutierrez@onecard.mx` puede entrar (código de un solo uso por correo).
+2. Además, el Worker valida en el servidor el JWT de Access (firma, audiencia, emisor, expiración) y que el correo sea exactamente `ALLOWED_EMAIL`. Si falta configuración, **niega** el acceso.
+3. Los agentes programados solo pueden escribir en `POST /api/ingesta` con el secreto `INGEST_TOKEN` (32+ caracteres).
+4. HTTPS siempre; cabeceras de seguridad (CSP, HSTS, no-frame) en todas las respuestas.
+
+## Datos
+- Esquema: `migrations/0001_schema.sql`. Carga inicial del 10 dic 2026: `migrations/0002_seed.sql`, generada con `node scripts/build-seed.mjs <dir-prospeccion> <dir-radar>`.
+- Estados de correo del contacto: verificado por Apollo · publicado por la empresa · sin verificar · rebote · buzón genérico · solo formulario · sin correo.
+- Estados de mensaje: borrador · enviado · respuesta humana · respuesta automática · rebote · reunión · baja. Respuesta, rebote y baja pasan a revisión y detienen seguimientos.
+- **Listo para contactar** (vista `v_listos`): nombre y cargo, relación con México, correo verificado por Apollo o publicado por la empresa con fuente, borrador personalizado, próxima acción, sin rebote ni baja, aún no contactado.
+- UTF-8 de punta a punta: la API repara `Viu00e1ticos`, `á`, `\n` literales y mojibake (`ViÃ¡ticos`) al recibir datos, y reporta el texto sospechoso como incidencia del agente. La exportación sale en JSON UTF-8 sin escapes.
+
+## Respaldos
+- `GET /api/exportar` (botón en Agentes) descarga todo en JSON.
+- `npm run backup` exporta la base remota a SQL (`backups/`).
+- El flujo de despliegue respalda D1 antes de cada migración y guarda el archivo 90 días como artefacto de GitHub Actions.
+
+## Procesos diarios
+- La plataforma **no envía correos**: copia destinatario, asunto y cuerpo, y registra el estado a mano. El envío o la sincronización del buzón se conectan solo con autorización y después de una prueba con un destinatario aprobado.
+- Agentes «Prospección diaria Travex» (8:00) y «Radar de competencia Travex» (9:00, hora del centro) escriben con `POST /api/ingesta`:
+  ```json
+  {"agente":"prospeccion_diaria","resumen":"…","incidencias":[],
+   "prospectos":[{"empresa":"…","sector":"…","senal":"…","persona":"…","cargo":"…","relacion_mexico":"…",
+     "email":"…","email_estado":"publicado_empresa","fuente_url":"…","fuente":"…","consultado":"2026-12-10",
+     "siguiente_accion":"…","asunto":"…","cuerpo":"…"}],
+   "competencia":[{"competidor":"Clara","hallazgo":"…","url":"…","relevancia":"media"}]}
+  ```
+  Cada llamada queda en `ejecuciones` y se ve en Agentes. Si la plataforma no responde, el agente guarda el mismo JSON como respaldo.
+
+## Desarrollo local
+```bash
+npm install
+printf 'DEV_BYPASS=1\nINGEST_TOKEN=dev-token-0123456789abcdef0123456789abcdef\n' > .dev.vars
+npm run db:local && npm run dev     # http://127.0.0.1:8787
+npm test && npm run e2e
+```
+`DEV_BYPASS` solo funciona en localhost y nunca se configura en producción.
+
+## Despliegue (requiere autorización)
+1. Cuenta de Cloudflare (plan gratuito) y equipo de Zero Trust.
+2. `npx wrangler d1 create travex` → poner el `database_id` en `wrangler.jsonc`.
+3. Activar Cloudflare Access en la URL `*.workers.dev` del Worker con política «Emails: agutierrez@onecard.mx»; copiar el dominio del equipo y el AUD a `ACCESS_TEAM_DOMAIN` y `ACCESS_AUD`.
+4. `npx wrangler secret put INGEST_TOKEN`.
+5. En GitHub: secretos `CLOUDFLARE_API_TOKEN` y `CLOUDFLARE_ACCOUNT_ID`, y lanzar Actions → Desplegar.

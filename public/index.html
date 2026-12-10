@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Travex · Prospección</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="barra">
+  <div class="marca">Travex <span>prospección</span></div>
+  <nav id="nav">
+    <a href="#hoy" data-v="hoy">Hoy</a>
+    <a href="#correos" data-v="correos">Correos</a>
+    <a href="#cuentas" data-v="cuentas">Cuentas</a>
+    <a href="#panel" data-v="panel">Panel</a>
+    <a href="#agentes" data-v="agentes">Agentes</a>
+  </nav>
+  <div id="yo" class="yo"></div>
+</header>
+<main id="vista" aria-live="polite"><p class="cargando">Cargando…</p></main>
+<dialog id="dlg">
+  <form method="dialog" id="dlg-form"></form>
+</dialog>
+<div id="aviso" role="status"></div>
+<script src="/app.js" type="module"></script>
+</body>
+</html>

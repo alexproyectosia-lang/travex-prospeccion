@@ -1,0 +1,31 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "travex-prospeccion",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "public",
+    "binding": "ASSETS",
+    // El Worker revisa la sesión antes de servir cualquier archivo.
+    "run_worker_first": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "travex",
+      "database_id": "PENDIENTE-crear-con-wrangler-d1-create",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    // Único correo con acceso. Debe coincidir con la política de Cloudflare Access.
+    "ALLOWED_EMAIL": "agutierrez@onecard.mx",
+    // Equipo de Cloudflare Zero Trust, p. ej. https://onecard.cloudflareaccess.com
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": "",
+    "TZ_COMERCIAL": "America/Mexico_City"
+  },
+  // Cron de comprobación de integraciones (no envía correos). Desactivado hasta autorizar.
+  "triggers": { "crons": [] }
+  // Secretos (wrangler secret put): INGEST_TOKEN (agentes), APOLLO_API_KEY (opcional)
+}
