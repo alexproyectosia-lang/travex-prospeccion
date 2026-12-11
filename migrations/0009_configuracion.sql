@@ -1,4 +1,4 @@
--- Menú Configuración: campañas, plantillas de correo con versiones, agentes y uso de IA.
+-- Menú Configuración: campañas, plantillas de correo con versiones y agentes.
 -- Solo tablas nuevas (no reconstruye tablas existentes).
 
 CREATE TABLE IF NOT EXISTS campanas (
@@ -52,16 +52,6 @@ CREATE TABLE IF NOT EXISTS agentes (
   max_contactos INTEGER NOT NULL DEFAULT 5,
   activo        INTEGER NOT NULL DEFAULT 1,
   actualizado   TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
-CREATE TABLE IF NOT EXISTS ia_uso (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  fecha      TEXT NOT NULL DEFAULT (datetime('now')),
-  tipo       TEXT NOT NULL,
-  modelo     TEXT,
-  entrada    INTEGER,
-  salida     INTEGER,
-  referencia TEXT
 );
 
 INSERT OR IGNORE INTO campanas (producto, nombre, publico, mensaje_clave, permitido, prohibido, estilo, firma) VALUES

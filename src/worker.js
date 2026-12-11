@@ -171,7 +171,7 @@ async function api(request, env, usuario, url) {
 
   if (ruta.startsWith('/gmail/') || /^\/mensajes\/\d+\/(aprobar|enviar|cancelar)$/.test(ruta)) return gmailApi(request, env, usuario, ruta);
   if (ruta === '/importar/apollo' && metodo === 'POST') return importarApollo(request, env, usuario);
-  if (ruta.startsWith('/config') || /^\/mensajes\/\d+\/reescribir$/.test(ruta)) { const r = await configApi(ruta, metodo, request, env, usuario); if (r) return r; }
+  if (ruta.startsWith('/config')) { const r = await configApi(ruta, metodo, request, env, usuario); if (r) return r; }
   if (ruta === '/yo') return json({ email: usuario.email, dev: !!usuario.dev });
   if (ruta === '/hoy' && metodo === 'GET') return json(await hoy(db));
 
@@ -398,12 +398,12 @@ async function api(request, env, usuario, url) {
     const ejecuciones = await todos(db, `SELECT id, agente, inicio, fin, estado, modo, resultados, resumen, incidencias FROM ejecuciones ORDER BY inicio DESC LIMIT 60`);
     const ajustes = Object.fromEntries((await todos(db, `SELECT clave, valor FROM ajustes`)).map((r) => [r.clave, r.valor]));
     const competencia = await todos(db, `SELECT * FROM competencia ORDER BY fecha DESC, relevancia LIMIT 100`);
-    return json({ ejecuciones, ajustes, competencia, apollo_api_configurada: !!env.APOLLO_API_KEY, ingesta_configurada: !!env.INGEST_TOKEN, ia_configurada: !!env.ANTHROPIC_API_KEY });
+    return json({ ejecuciones, ajustes, competencia, apollo_api_configurada: !!env.APOLLO_API_KEY, ingesta_configurada: !!env.INGEST_TOKEN });
   }
 
   // Respaldo completo (JSON UTF-8)
   if (ruta === '/exportar' && metodo === 'GET') {
-    const tablas = ['empresas', 'sedes', 'fuentes', 'contactos', 'mensajes', 'actividades', 'ejecuciones', 'competencia', 'ajustes', 'hallazgos', 'eventos_correo', 'oportunidades', 'campanas', 'plantillas', 'plantillas_versiones', 'agentes', 'ia_uso'];
+    const tablas = ['empresas', 'sedes', 'fuentes', 'contactos', 'mensajes', 'actividades', 'ejecuciones', 'competencia', 'ajustes', 'hallazgos', 'eventos_correo', 'oportunidades', 'campanas', 'plantillas', 'plantillas_versiones', 'agentes'];
     const out = { exportado: new Date().toISOString(), tablas: {} };
     for (const t of tablas) out.tablas[t] = await todos(db, `SELECT * FROM ${t}`);
     return new Response(JSON.stringify(out, null, 1), { headers: { ...JSON_HDR, ...SEGURIDAD, 'content-disposition': `attachment; filename="travex-respaldo-${out.exportado.slice(0, 10)}.json"` } });

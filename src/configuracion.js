@@ -1,6 +1,5 @@
-// Menú Configuración: campañas, plantillas (con versiones), agentes y la IA que ayuda a editarlos.
+// Menú Configuración: campañas, plantillas (con versiones) y agentes.
 // También entrega a los agentes programados su configuración (GET /api/ingesta?config=clave, con INGEST_TOKEN).
-import { iaConfigurada, MODELO_IA, reescribirCorreo, redactarAgente } from './ia.js';
 
 const JSON_HDR = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: JSON_HDR });
@@ -9,8 +8,6 @@ const PRODUCTOS = ['travex', 'despensa', 'combustible'];
 const PASOS = [0, 3, 7, 14];
 const TIPOS = ['prospeccion', 'radar', 'seguimiento'];
 const DIAS = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'];
-// Precio de lista de Claude Opus 5.5 (USD por millón de tokens) para estimar el gasto mostrado.
-const PRECIO = { entrada: 4, salida: 20 };
 
 const todos = async (db, sql, ...a) => (await db.prepare(sql).bind(...a).all()).results;
 const uno = (db, sql, ...a) => db.prepare(sql).bind(...a).first();
@@ -22,15 +19,6 @@ const diasValidos = (d) => {
 };
 const horaValida = (h) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(h || '')) ? h : null);
 
-async function uso(db) {
-  const r = await uno(db, `SELECT COUNT(*) AS llamadas, COALESCE(SUM(entrada),0) AS entrada, COALESCE(SUM(salida),0) AS salida FROM ia_uso WHERE fecha >= date('now','start of month')`);
-  return { ...r, costo_usd: Math.round(((r.entrada * PRECIO.entrada + r.salida * PRECIO.salida) / 1e6) * 100) / 100 };
-}
-
-const respuestaIA = async (fn) => {
-  try { return json({ ok: true, propuesta: await fn() }); } catch (e) { return error(e.message, e.status || 500); }
-};
-
 export async function configApi(ruta, metodo, request, env, usuario) {
   const db = env.DB;
   let m;
@@ -40,7 +28,7 @@ export async function configApi(ruta, metodo, request, env, usuario) {
       todos(db, `SELECT * FROM plantillas ORDER BY producto, eje DESC, paso`),
       todos(db, `SELECT a.*, (SELECT MAX(inicio) FROM ejecuciones e WHERE e.agente = a.clave) AS ultima_corrida FROM agentes a ORDER BY a.activo DESC, a.hora`),
     ]);
-    return json({ ia_configurada: iaConfigurada(env), modelo: env.MODELO_IA || MODELO_IA, campanas, plantillas, agentes, uso: await uso(db) });
+    return json({ campanas, plantillas, agentes });
   }
   // --- Campañas ---
   if ((m = ruta.match(/^\/config\/campanas\/([a-z]+)$/)) && metodo === 'PUT') {
@@ -89,36 +77,7 @@ export async function configApi(ruta, metodo, request, env, usuario) {
     await db.prepare(`INSERT INTO plantillas_versiones (plantilla_id, version, asunto, cuerpo, nota, autor) VALUES (?,?,?,?,?,?)`).bind(id, version, v.asunto, v.cuerpo, `Restaurada la versión ${v.version}`, usuario.email).run();
     return json({ ok: true, plantilla: await uno(db, `SELECT * FROM plantillas WHERE id = ?`, id) });
   }
-  if ((m = ruta.match(/^\/config\/plantillas\/(\d+)\/reescribir$/)) && metodo === 'POST') {
-    const p = await uno(db, `SELECT * FROM plantillas WHERE id = ?`, Number(m[1])); if (!p) return error('Plantilla no encontrada', 404);
-    const b = await leer(request);
-    const campana = await uno(db, `SELECT * FROM campanas WHERE producto = ?`, p.producto);
-    return respuestaIA(() => reescribirCorreo(env, db, {
-      campana, asunto: txt(b?.asunto, 300) ?? p.asunto, cuerpo: txt(b?.cuerpo) ?? p.cuerpo, instruccion: txt(b?.instruccion, 2000),
-      contexto: `Es una plantilla (${p.paso ? `seguimiento del día ${p.paso}` : 'primer correo'}, eje ${p.eje}). Debe servir para muchas empresas: usa marcadores entre llaves.`,
-      referencia: `plantilla:${p.id}`,
-    }));
-  }
-  // --- Reescribir un borrador concreto (no lo guarda: la pantalla muestra la propuesta) ---
-  if ((m = ruta.match(/^\/mensajes\/(\d+)\/reescribir$/)) && metodo === 'POST') {
-    const msg = await uno(db, `SELECT m.*, e.nombre AS empresa, e.sector, e.senal, c.nombre AS persona, c.cargo FROM mensajes m JOIN empresas e ON e.id = m.empresa_id LEFT JOIN contactos c ON c.id = m.contacto_id WHERE m.id = ?`, Number(m[1]));
-    if (!msg) return error('Correo no encontrado', 404);
-    if (msg.estado !== 'borrador' || ['enviando', 'enviado'].includes(msg.envio_estado)) return error('Solo se pueden reescribir borradores sin enviar', 409);
-    const b = await leer(request);
-    const campana = await uno(db, `SELECT * FROM campanas WHERE producto = ?`, msg.producto || 'travex');
-    return respuestaIA(() => reescribirCorreo(env, db, {
-      campana, asunto: txt(b?.asunto, 300) ?? msg.asunto, cuerpo: txt(b?.cuerpo) ?? msg.cuerpo, instruccion: txt(b?.instruccion, 2000),
-      contexto: `Empresa: ${msg.empresa}${msg.sector ? ` (${msg.sector})` : ''}\nPersona: ${msg.persona || '—'}${msg.cargo ? `, ${msg.cargo}` : ''}\nSeñal registrada: ${msg.senal || '—'}\nEs un correo ya personalizado: no uses marcadores, salvo que falte un dato.`,
-      referencia: `mensaje:${msg.id}`,
-    }));
-  }
   // --- Agentes ---
-  if (ruta === '/config/agentes/redactar' && metodo === 'POST') {
-    const b = await leer(request); if (!txt(b?.descripcion)) return error('Describe qué quieres que haga el agente');
-    const actual = b.id ? await uno(db, `SELECT * FROM agentes WHERE id = ?`, Number(b.id)) : null;
-    const campana = await uno(db, `SELECT * FROM campanas WHERE producto = ?`, PRODUCTOS.includes(b.producto) ? b.producto : actual?.producto || 'travex');
-    return respuestaIA(() => redactarAgente(env, db, { campana, descripcion: txt(b.descripcion, 3000), actual, referencia: `agente:${b.id || 'nuevo'}` }));
-  }
   if (ruta === '/config/agentes' && metodo === 'POST') {
     const b = await leer(request); if (!b) return error('JSON inválido');
     const nombre = txt(b.nombre, 120); if (!nombre) return error('Falta el nombre');

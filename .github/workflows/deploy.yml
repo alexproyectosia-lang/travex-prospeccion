@@ -99,15 +99,6 @@ jobs:
             echo "nuevo=true" >> "$GITHUB_OUTPUT"
           fi
           if [ -s "$f" ]; then echo "disponible=true" >> "$GITHUB_OUTPUT"; else echo "disponible=false" >> "$GITHUB_OUTPUT"; fi
-      - name: Clave de la IA (ANTHROPIC_API_KEY) desde GitHub
-        env:
-          ANTHROPIC_API_KEY_GH: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: |
-          k=$(printf '%s' "$ANTHROPIC_API_KEY_GH" | tr -d '\r\n\t "'"'"'')
-          if [ -z "$k" ]; then echo "Sin secreto ANTHROPIC_API_KEY en GitHub: la IA queda desactivada"; exit 0; fi
-          echo "::add-mask::$k"
-          printf '%s' "$k" | npx wrangler secret put ANTHROPIC_API_KEY >/dev/null
-          echo "ANTHROPIC_API_KEY puesta en el Worker (${#k} caracteres)"
       - name: Entregar el token nuevo (artefacto privado, 1 día)
         if: ${{ steps.ingesta.outputs.nuevo == 'true' }}
         uses: actions/upload-artifact@v4

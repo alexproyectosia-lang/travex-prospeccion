@@ -87,9 +87,6 @@ async function abrirMensaje(id, alGuardar) {
       <label>Próximo seguimiento <input type="date" name="proximo_seguimiento" value="${esc((m.proximo_seguimiento || '').slice(0, 10))}"></label>
       <label>Revisión <select name="requiere_revision"><option value="0">No</option><option value="1" ${m.requiere_revision ? 'selected' : ''}>Pendiente de mi decisión</option></select></label>
     </div>
-    ${m.estado === 'borrador' && !['enviando', 'enviado'].includes(m.envio_estado) ? `<div class="tarjeta borde ia"><p class="titulo-sec">Reescribir con IA</p>
-      <div class="fila"><input id="ia-instr" class="crece" placeholder="Ej. más corto, menos formal, abre con su nueva planta en Querétaro"><button type="button" class="btn-sec" id="ia-pedir">Proponer versión</button></div>
-      <div id="ia-prop" class="mt8"></div></div>` : ''}
     <div class="tarjeta borde teal"><p class="titulo-sec">Envío desde Gmail</p>
       <div class="fila"><span>Estado de envío:</span>${chip(ETQ_ENVIO, m.envio_estado || 'pendiente')}${m.programado_para ? `<span class="mut">Programado: ${fecha(m.programado_para)}</span>` : ''}${m.error_envio ? `<span class="chip bad">${esc(m.error_envio)}</span>` : ''}</div>
       <div class="fila mt8" id="envio-acc">
@@ -102,7 +99,6 @@ async function abrirMensaje(id, alGuardar) {
   const val = (n) => f.elements[n].value;
   const actMail = () => { $('#abrir-correo', f).href = mailto(val('destinatario'), val('asunto'), val('cuerpo')); };
   actMail(); f.oninput = actMail;
-  if ($('#ia-pedir', f)) $('#ia-pedir', f).onclick = () => proponerIA(`/mensajes/${id}/reescribir`, { asunto: val('asunto'), cuerpo: val('cuerpo'), instruccion: $('#ia-instr', f).value }, $('#ia-prop', f), $('#ia-pedir', f), (p) => { f.elements.asunto.value = p.asunto; f.elements.cuerpo.value = p.cuerpo; actMail(); aviso('Propuesta aplicada: revisa y pulsa Guardar'); });
   $$('[data-c]', f).forEach((b) => b.onclick = () => {
     const k = b.dataset.c;
     if (k === 'todo') copiar(`Para: ${val('destinatario')}\nAsunto: ${val('asunto')}\n\n${val('cuerpo')}`, 'Correo');
@@ -539,22 +535,6 @@ V.importar = async () => {
   $('#previa').onclick = () => enviar(false); $('#aplicar').onclick = () => enviar(true);
 };
 
-// ---------- IA: propuesta lado a lado (nada se guarda hasta que Alex lo acepta) ----------
-async function proponerIA(ruta, body, caja, boton, alUsar, campos = ['asunto', 'cuerpo']) {
-  boton.disabled = true; const t = boton.textContent; boton.textContent = 'Pensando…';
-  caja.innerHTML = '<p class="cargando">La IA está redactando una propuesta…</p>';
-  try {
-    const r = await api(ruta, { method: 'POST', body });
-    const p = r.propuesta;
-    caja.innerHTML = `<div class="propuesta">${p.notas ? `<p class="mut">${esc(p.notas)}</p>` : ''}
-      ${campos.map((k) => `<p class="titulo-sec mt8">${esc({ asunto: 'Asunto', cuerpo: 'Cuerpo', nombre: 'Nombre', busca: 'Qué busca', instrucciones: 'Instrucciones' }[k] || k)}</p><pre class="texto-prop">${esc(p[k] || '')}</pre>`).join('')}
-      <div class="fila mt8"><button type="button" class="btn-pri btn-chico" data-ia="usar">Usar esta versión</button><button type="button" class="btn-chico" data-ia="descartar">Descartar</button></div></div>`;
-    $('[data-ia="usar"]', caja).onclick = () => { alUsar(p); caja.innerHTML = ''; };
-    $('[data-ia="descartar"]', caja).onclick = () => { caja.innerHTML = ''; };
-  } catch (e) { caja.innerHTML = `<p class="vacio">${esc(e.message)}</p>`; }
-  boton.disabled = false; boton.textContent = t;
-}
-
 const DIAS = [['lun', 'L'], ['mar', 'M'], ['mie', 'Mi'], ['jue', 'J'], ['vie', 'V'], ['sab', 'S'], ['dom', 'D']];
 const TIPO_AG = { prospeccion: 'Leads nuevos', radar: 'Radar de competencia', seguimiento: 'Seguimientos' };
 const PASO_N = (p) => (Number(p) ? `Seguimiento día ${p}` : 'Primer correo');
@@ -563,11 +543,9 @@ const diasTxt = (d) => { const l = String(d || '').split(','); return l.join(','
 V.config = async (arg) => {
   const pest = ['campanas', 'plantillas', 'agentes'].includes(arg) ? arg : 'plantillas';
   const d = await api('/config');
-  const iaAviso = d.ia_configurada
-    ? `<div class="tarjeta borde verde"><p class="titulo-sec">IA conectada</p><b>${esc(d.modelo)}</b><div class="sub">Este mes: ${Number(d.uso.llamadas)} propuestas · ~US$${Number(d.uso.costo_usd).toFixed(2)}</div></div>`
-    : `<div class="tarjeta borde ambar"><p class="titulo-sec">IA sin conectar</p><b>Falta la clave de la API de Claude</b><div class="sub">Puedes editar todo a mano. Para las propuestas con IA, guarda la clave como secreto ANTHROPIC_API_KEY en GitHub y vuelve a desplegar.</div></div>`;
-  vista.innerHTML = `<div class="saludo"><div><h1>Configuración</h1><p>Campañas, plantillas de correo y agentes. La IA propone y tú decides: nada se guarda ni se envía sin tu clic.</p></div></div>
-  <div class="fila3">${iaAviso}
+  vista.innerHTML = `<div class="saludo"><div><h1>Configuración</h1><p>Campañas, plantillas de correo y agentes. Lo que guardes aquí lo usan los agentes desde su siguiente corrida; nada se envía sin tu aprobación.</p></div></div>
+  <div class="fila3">
+    <div class="tarjeta borde verde"><p class="titulo-sec">Campañas</p><div class="cifra">${d.campanas.filter((c) => c.activa).length}</div><div class="sub">con sus reglas de lo que sí y no se dice</div></div>
     <div class="tarjeta borde"><p class="titulo-sec">Plantillas</p><div class="cifra">${d.plantillas.filter((p) => p.activa).length}</div><div class="sub">activas, con historial de versiones</div></div>
     <div class="tarjeta borde teal"><p class="titulo-sec">Agentes</p><div class="cifra">${d.agentes.filter((a) => a.activo).length}</div><div class="sub">activos · leen esta configuración en cada corrida</div></div></div>
   <div class="pestanas" id="cfg-tabs">${[['plantillas', 'Plantillas de correo'], ['campanas', 'Campañas'], ['agentes', 'Agentes']].map(([k, t]) => `<button type="button" data-t="${k}" class="${k === pest ? 'activo' : ''}">${t}</button>`).join('')}</div>
@@ -583,7 +561,7 @@ V.config = async (arg) => {
         <label class="campo">Público<textarea class="corto" name="publico">${esc(c.publico || '')}</textarea></label>
         <label class="campo">Mensaje clave<textarea class="corto" name="mensaje_clave">${esc(c.mensaje_clave || '')}</textarea></label>
         <label class="campo">Lo que sí se puede afirmar<textarea class="corto" name="permitido">${esc(c.permitido || '')}</textarea></label>
-        <label class="campo">Prohibido (la IA y los agentes lo respetan)<textarea class="corto" name="prohibido">${esc(c.prohibido || '')}</textarea></label>
+        <label class="campo">Prohibido (los agentes lo respetan)<textarea class="corto" name="prohibido">${esc(c.prohibido || '')}</textarea></label>
         <label class="campo">Estilo de los correos<textarea class="corto" name="estilo">${esc(c.estilo || '')}</textarea></label>
         <label class="campo">Firma<textarea class="corto" name="firma">${esc(c.firma || '')}</textarea></label>
       </div>
@@ -634,11 +612,7 @@ function editarPlantilla(p, d, recargar) {
       ${nueva ? '' : `<label class="campo">Nota del cambio (opcional)<input id="pl-nota" placeholder="Ej. más corto, abre con la señal"></label>
       <label class="fila mut"><input type="checkbox" id="pl-activa" ${p.activa ? 'checked' : ''}> Activa (los agentes la usan)</label>`}
       <div class="acciones mt8"><button type="button" class="btn-pri" id="pl-guardar">${nueva ? 'Crear plantilla' : 'Guardar nueva versión'}</button></div></div>
-    ${nueva ? '' : `<div class="sec"><p class="titulo-sec">Pedir a la IA</p>
-      ${d.ia_configurada ? '' : '<p class="mut">La IA aún no está conectada; esto funcionará cuando se guarde la clave.</p>'}
-      <textarea id="pl-instr" class="corto" placeholder="Qué no te gusta y cómo lo quieres. Ej. «Muy formal. Que suene a director hablando con director, 60 palabras, abre con una pregunta»."></textarea>
-      <div class="fila mt8"><button type="button" class="btn-sec" id="pl-ia">Proponer versión</button></div><div id="pl-prop" class="mt8"></div></div>
-    <div class="sec"><p class="titulo-sec">Historial de versiones</p><div id="pl-vers"><p class="cargando">Cargando…</p></div></div>`}`);
+    ${nueva ? '' : `<div class="sec"><p class="titulo-sec">Historial de versiones</p><div id="pl-vers"><p class="cargando">Cargando…</p></div></div>`}`);
   $('#pl-cerrar', caj).onclick = cerrarCajon;
   $('#pl-guardar', caj).onclick = async () => {
     try {
@@ -648,9 +622,6 @@ function editarPlantilla(p, d, recargar) {
     } catch (e) { aviso(e.message); }
   };
   if (nueva) return;
-  $('#pl-ia', caj).onclick = () => proponerIA(`/config/plantillas/${p.id}/reescribir`, { asunto: $('#pl-asunto', caj).value, cuerpo: $('#pl-cuerpo', caj).value, instruccion: $('#pl-instr', caj).value }, $('#pl-prop', caj), $('#pl-ia', caj), (r) => {
-    $('#pl-asunto', caj).value = r.asunto; $('#pl-cuerpo', caj).value = r.cuerpo; $('#pl-nota', caj).value = `IA: ${$('#pl-instr', caj).value}`.slice(0, 200); aviso('Propuesta aplicada: revisa y guarda');
-  });
   api(`/config/plantillas/${p.id}/versiones`).then((vs) => {
     $('#pl-vers', caj).innerHTML = `<ul class="hist">${vs.map((v) => `<li><div class="fila"><span class="crece"><b>v${v.version}</b> <span class="mut">${fecha(v.creado)} · ${esc(v.autor || '')}</span></span>${v.version !== p.version ? `<button type="button" class="btn-chico" data-rest="${v.version}">Restaurar</button>` : '<span class="chip ok">Actual</span>'}</div>
       <div><b>${esc(v.asunto)}</b></div>${v.nota ? `<div class="mut">${esc(v.nota)}</div>` : ''}</li>`).join('')}</ul>`;
@@ -665,11 +636,7 @@ function editarAgente(a, d, recargar) {
   const nuevo = !a; a = a || { nombre: '', producto: 'travex', tipo: 'prospeccion', dias: 'lun,mar,mie,jue,vie', hora: '08:00', busca: '', instrucciones: '', max_contactos: 5, activo: 1 };
   const dias = a.dias.split(',');
   const caj = abrirCajon(`<div class="cab"><div class="fila"><h3 class="crece">${nuevo ? 'Nuevo agente' : esc(a.nombre)}</h3><button type="button" class="btn-chico" id="ag-cerrar">Cerrar</button></div>
-      ${nuevo ? '<div class="mut">Descríbelo con tus palabras y deja que la IA llene la ficha, o llénala a mano.</div>' : `<div class="mut">Clave: ${esc(a.clave)}</div>`}</div>
-    <div class="sec"><p class="titulo-sec">Pedir a la IA</p>
-      ${d.ia_configurada ? '' : '<p class="mut">La IA aún no está conectada; esto funcionará cuando se guarde la clave.</p>'}
-      <textarea id="ag-instr" class="corto" placeholder="${nuevo ? 'Ej. «Un agente que busque constructoras en Nuevo León con obras nuevas, para Combustible, martes y jueves a las 9»' : 'Ej. «Que también busque en licitaciones privadas y que traiga máximo 3 contactos»'}"></textarea>
-      <div class="fila mt8"><button type="button" class="btn-sec" id="ag-ia">Proponer ficha</button></div><div id="ag-prop" class="mt8"></div></div>
+      ${nuevo ? '<div class="mut">Llena la ficha; o pídeme en el chat que la redacte y la cargo yo.</div>' : `<div class="mut">Clave: ${esc(a.clave)}</div>`}</div>
     <div class="sec">
       <label class="campo">Nombre<input id="ag-nombre" value="${esc(a.nombre)}"></label>
       <div class="fila"><label class="campo">Campaña${selProducto('ag-prod', a.producto)}</label>
@@ -682,9 +649,6 @@ function editarAgente(a, d, recargar) {
       <label class="fila mut"><input type="checkbox" id="ag-activo" ${a.activo ? 'checked' : ''}> Activo</label>
       <div class="acciones mt8"><button type="button" class="btn-pri" id="ag-guardar">${nuevo ? 'Crear agente' : 'Guardar'}</button></div></div>`);
   $('#ag-cerrar', caj).onclick = cerrarCajon;
-  $('#ag-ia', caj).onclick = () => proponerIA('/config/agentes/redactar', { descripcion: $('#ag-instr', caj).value, producto: $('#ag-prod', caj).value, id: a.id }, $('#ag-prop', caj), $('#ag-ia', caj), (r) => {
-    $('#ag-nombre', caj).value = r.nombre; $('#ag-busca', caj).value = r.busca; $('#ag-ins', caj).value = r.instrucciones; aviso('Propuesta aplicada: revisa y guarda');
-  }, ['nombre', 'busca', 'instrucciones']);
   $('#ag-guardar', caj).onclick = async () => {
     const body = { nombre: $('#ag-nombre', caj).value, producto: $('#ag-prod', caj).value, tipo: $('#ag-tipo', caj).value, hora: $('#ag-hora', caj).value, max_contactos: Number($('#ag-max', caj).value), dias: $$('.dias input:checked', caj).map((x) => x.value).join(','), busca: $('#ag-busca', caj).value, instrucciones: $('#ag-ins', caj).value, activo: $('#ag-activo', caj).checked };
     if (!body.dias) return aviso('Elige al menos un día');
