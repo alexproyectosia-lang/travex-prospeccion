@@ -20,6 +20,7 @@ const ESTADOS_EMAIL = ['apollo_verificado', 'publicado_empresa', 'sin_verificar'
 const PRODUCTOS = ['travex', 'despensa', 'combustible'];
 const prodValido = (p) => (PRODUCTOS.includes(p) ? p : 'travex');
 const EJES = ['nuevo', 'competencia'];
+const EVIDENCIAS = ['alta', 'media', 'indicio', 'historico'];
 const PIPELINE = ['investigar', 'por_contactar', 'enviado', 'respondio', 'seguimiento', 'reunion', 'ganado', 'descartado', 'rebote', 'baja'];
 const ESTADOS_HALLAZGO = ['nuevo', 'revisado', 'convertido', 'descartado'];
 const ETAPAS = ['investigacion', 'listo', 'contactado', 'respondio', 'reunion', 'propuesta', 'ganado', 'perdido', 'pausa'];
@@ -454,27 +455,47 @@ async function ingesta(request, env) {
     if (nuevo) await registrarActividad(db, { empresa_id: e.id, contacto_id: contactoId, tipo: 'agente', detalle: `${b.agente}: ${p.senal || p.siguiente_accion || 'registro'}`, autor: b.agente });
     else duplicados++;
   }
-  for (const h of b.hallazgos || []) {
-    if (!h.empresa || !h.titulo || !['cliente_nuevo', 'competencia'].includes(h.tipo)) { incidencias.push('Hallazgo incompleto'); continue; }
+  // Un hallazgo (cliente nuevo o de la competencia) para el tablero diario. Devuelve true si es nuevo.
+  const guardarHallazgo = async (h) => {
     const e = await uno(db, `SELECT id FROM empresas WHERE nombre = ?`, h.empresa);
     const prodH = h.producto ?? b.producto;
     if (prodH && !PRODUCTOS.includes(prodH)) incidencias.push(`Producto desconocido «${prodH}» en hallazgo ${h.empresa}; se usó travex`);
     const fechaH = h.fecha ?? new Date().toISOString().slice(0, 10);
     // Idempotente: el mismo hallazgo (día, tipo, empresa, título, producto) no se duplica
-    if (await uno(db, `SELECT id FROM hallazgos WHERE fecha = ? AND tipo = ? AND empresa = ? AND titulo = ? AND producto = ?`, fechaH, h.tipo, h.empresa, h.titulo, prodValido(prodH))) { duplicados++; continue; }
-    hNuevos++;
+    if (await uno(db, `SELECT id FROM hallazgos WHERE fecha = ? AND tipo = ? AND empresa = ? AND titulo = ? AND producto = ?`, fechaH, h.tipo, h.empresa, h.titulo, prodValido(prodH))) return false;
     await db.prepare(`INSERT INTO hallazgos (fecha, tipo, empresa, empresa_id, titulo, detalle, sector, competidor, evidencia, fuente_url, fuente, agente, producto) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(fechaH, h.tipo, h.empresa, e?.id ?? null, h.titulo, h.detalle ?? null, h.sector ?? null, h.competidor ?? null, ['alta', 'media', 'indicio', 'historico'].includes(h.evidencia) ? h.evidencia : null, h.fuente_url ?? null, h.fuente ?? null, b.agente, prodValido(prodH)).run();
+      .bind(fechaH, h.tipo, h.empresa, e?.id ?? null, h.titulo, h.detalle ?? null, h.sector ?? null, h.competidor ?? null, EVIDENCIAS.includes(h.evidencia) ? h.evidencia : null, h.fuente_url ?? null, h.fuente ?? null, b.agente, prodValido(prodH)).run();
     if (e) await asegurarOportunidad(db, e.id, prodH, { eje: h.tipo === 'competencia' ? 'competencia' : 'nuevo', competidor: h.competidor });
+    return true;
+  };
+  for (const h of b.hallazgos || []) {
+    if (!h.empresa || !h.titulo || !['cliente_nuevo', 'competencia'].includes(h.tipo)) { incidencias.push('Hallazgo incompleto'); continue; }
+    if (await guardarHallazgo(h)) hNuevos++; else duplicados++;
   }
+  // Radar de competencia: va a la lista del radar (tabla competencia) y también al tablero de hallazgos.
+  // Campos: competidor, hallazgo («Empresa: detalle…»), url, fecha, relevancia, producto; opcionales empresa, titulo, sector, evidencia, fuente.
+  let cNuevos = 0;
   for (const h of b.competencia || []) {
-    if (!h.competidor || !h.hallazgo) continue;
-    if (await uno(db, `SELECT id FROM competencia WHERE competidor = ? AND hallazgo = ?`, h.competidor, h.hallazgo)) { duplicados++; continue; }
-    await db.prepare(`INSERT INTO competencia (competidor, hallazgo, url, fecha, relevancia) VALUES (?,?,?,?,?)`).bind(h.competidor, h.hallazgo, h.url ?? null, h.fecha ?? new Date().toISOString().slice(0, 10), h.relevancia ?? null).run();
+    if (!h.competidor || !h.hallazgo) { incidencias.push('Competencia sin competidor o hallazgo'); continue; }
+    const fecha = h.fecha ?? new Date().toISOString().slice(0, 10);
+    let nuevo = false;
+    if (!await uno(db, `SELECT id FROM competencia WHERE competidor = ? AND hallazgo = ?`, h.competidor, h.hallazgo)) {
+      await db.prepare(`INSERT INTO competencia (competidor, hallazgo, url, fecha, relevancia) VALUES (?,?,?,?,?)`).bind(h.competidor, h.hallazgo, h.url ?? h.fuente_url ?? null, fecha, h.relevancia ?? null).run();
+      cNuevos++; nuevo = true;
+    }
+    const dosPuntos = h.hallazgo.indexOf(':');
+    const empresa = (h.empresa || (dosPuntos > 0 && dosPuntos <= 80 ? h.hallazgo.slice(0, dosPuntos) : '')).trim();
+    if (!empresa) { incidencias.push(`Competencia sin empresa (${h.competidor}); agrega «empresa» o escribe «Empresa: …»`); if (!nuevo) duplicados++; continue; }
+    const resto = dosPuntos > 0 ? h.hallazgo.slice(dosPuntos + 1).trim() : h.hallazgo;
+    const ev = h.evidencia ?? (/hist[oó]ric/i.test(h.hallazgo) ? 'historico' : /evidencia alta/i.test(h.hallazgo) ? 'alta' : /evidencia media/i.test(h.hallazgo) ? 'media' : /indicio/i.test(h.hallazgo) ? 'indicio' : null);
+    const titulo = h.titulo ?? `Usa ${h.competidor}: ${resto.split(/(?<=\.)\s/)[0].replace(/\.$/, '').slice(0, 140)}`;
+    const hn = await guardarHallazgo({ tipo: 'competencia', empresa, titulo, detalle: h.detalle ?? resto, sector: h.sector, competidor: h.competidor, evidencia: ev, fuente_url: h.url ?? h.fuente_url, fuente: h.fuente, fecha, producto: h.producto });
+    if (hn) { hNuevos++; nuevo = true; }
+    if (!nuevo) duplicados++;
   }
   await db.prepare(`INSERT INTO ejecuciones (agente, inicio, fin, estado, modo, resultados, resumen, incidencias, payload) VALUES (?,?,datetime('now'),?,?,?,?,?,?)`)
     .bind(b.agente, b.inicio ?? new Date().toISOString(), incidencias.length ? 'parcial' : (b.estado ?? 'ok'), 'plataforma', n + hNuevos, b.resumen ?? null, [...(b.incidencias || []), ...incidencias].join('\n') || null, JSON.stringify(b).slice(0, 100000)).run();
-  return json({ ok: true, contactos_nuevos: n, hallazgos_nuevos: hNuevos, duplicados, incidencias });
+  return json({ ok: true, contactos_nuevos: n, hallazgos_nuevos: hNuevos, competencia_nuevos: cNuevos, duplicados, incidencias });
 }
 
 export default {
