@@ -44,6 +44,12 @@ Herramienta diaria de Alejandro Gutiérrez (Onecard / Travex) para encontrar a q
 - La ingesta es idempotente: repetir el mismo lote no duplica contactos (mismo correo, o misma empresa y nombre), correos (misma empresa y asunto), hallazgos (mismo día, tipo, empresa, título y producto), fuentes ni competencia. Cada llamada queda registrada en `ejecuciones`.
 - Prueba: Actions → Desplegar → `probar_ingesta` envía un lote dos veces a producción, verifica que no se duplique y borra los datos de prueba.
 
+## Configuración con IA (migración 0009)
+- Menú «Configuración» con tres pestañas: **Plantillas de correo** (por campaña, paso 0/3/7/14 y eje nuevo/competencia, con historial de versiones y restaurar), **Campañas** (público, mensaje clave, lo permitido, lo prohibido, estilo y firma) y **Agentes** (campaña, tipo, días, hora del centro, qué busca, instrucciones, contactos por corrida, activo/pausado).
+- La IA (API de Claude, modelo `claude-opus-5-5`, con respaldo automático si rechaza) **solo propone**: reescribe una plantilla o un borrador concreto según la instrucción de Alex, o redacta la ficha de un agente. La propuesta aparece al lado; nada se guarda hasta pulsar «Usar esta versión» y luego Guardar. Nunca envía correos. Respeta las reglas de la campaña (lo prohibido manda).
+- Clave: secreto de GitHub `ANTHROPIC_API_KEY`; «Desplegar» la pone en el Worker. Sin clave, todo se edita a mano y los botones de IA avisan que falta. El uso del mes (llamadas y costo estimado) se ve en Configuración (tabla `ia_uso`).
+- Agentes programados: al empezar, leen su ficha con `GET /api/ingesta?config=<clave>` (mismo `Authorization: Bearer $INGEST_TOKEN`). Responde `{agente, campana, plantillas, ingesta}` o `{pausado:true}`. `?config=pendientes` devuelve los agentes activos cuya hora tocó en los últimos 60 min (`&ventana=` en minutos), para un único programador que corra cada hora; `?config=todos` devuelve todos los activos.
+
 ## Respaldos
 - `GET /api/exportar` (botón en Agentes) descarga todo en JSON.
 - `npm run backup` exporta la base remota a SQL (`backups/`).

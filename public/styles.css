@@ -212,3 +212,17 @@ a.item{text-decoration:none;color:inherit}a.item:hover{background:var(--hover)}
 .tarjeta.borde.op-travex{border-left-color:#1d3fd8}.tarjeta.borde.op-despensa{border-left-color:#7a3db8}.tarjeta.borde.op-combustible{border-left-color:#d9480f}
 .campana{gap:22px}.campana .cifra{font-size:28px}
 .pestanas .prod{font-size:11px}
+
+/* Configuración e IA */
+.ic-ajustes{--m:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Cpath d='M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0'/%3E%3Ccircle cx='16' cy='6' r='2'/%3E%3Ccircle cx='10' cy='12' r='2'/%3E%3Ccircle cx='18' cy='18' r='2'/%3E%3C/svg%3E")}
+textarea.corto{min-height:84px}
+.tarjeta.clic{cursor:pointer;transition:box-shadow .15s}.tarjeta.clic:hover{box-shadow:0 4px 16px rgba(15,35,80,.12)}
+.tarjeta.nueva{border:1px dashed var(--linea);background:none;color:var(--mut);min-height:120px;font-weight:600;box-shadow:none}
+.tarjeta.nueva:hover{color:var(--navy);border-color:var(--navy2)}
+.tarjeta.borde.ia{border-left-color:#7a3db8;margin:10px 0}
+.recorte{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line}
+.propuesta{background:var(--hover);border-radius:8px;padding:10px 12px}
+.texto-prop{white-space:pre-wrap;font:inherit;margin:0;background:var(--card);border:1px solid var(--linea);border-radius:8px;padding:8px 10px;max-height:340px;overflow:auto}
+.dias label{display:inline-flex;gap:4px;align-items:center;color:var(--tx);font-size:13px;margin-right:6px}
+.fila2 textarea{min-height:84px}
+.fila2.par{grid-template-columns:1fr 1fr}@media (max-width:1100px){.fila2.par{grid-template-columns:1fr}}

@@ -2,6 +2,7 @@
 import { autenticar, autenticarAgente } from './auth.js';
 import { importarApollo } from './importar-apollo.js';
 import { gmailApi, gmailCron } from './gmail.js';
+import { configApi, configAgentes } from './configuracion.js';
 import { repararObjeto, repararTexto, textoSospechoso } from './texto.js';
 
 const JSON_HDR = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -170,6 +171,7 @@ async function api(request, env, usuario, url) {
 
   if (ruta.startsWith('/gmail/') || /^\/mensajes\/\d+\/(aprobar|enviar|cancelar)$/.test(ruta)) return gmailApi(request, env, usuario, ruta);
   if (ruta === '/importar/apollo' && metodo === 'POST') return importarApollo(request, env, usuario);
+  if (ruta.startsWith('/config') || /^\/mensajes\/\d+\/reescribir$/.test(ruta)) { const r = await configApi(ruta, metodo, request, env, usuario); if (r) return r; }
   if (ruta === '/yo') return json({ email: usuario.email, dev: !!usuario.dev });
   if (ruta === '/hoy' && metodo === 'GET') return json(await hoy(db));
 
@@ -396,12 +398,12 @@ async function api(request, env, usuario, url) {
     const ejecuciones = await todos(db, `SELECT id, agente, inicio, fin, estado, modo, resultados, resumen, incidencias FROM ejecuciones ORDER BY inicio DESC LIMIT 60`);
     const ajustes = Object.fromEntries((await todos(db, `SELECT clave, valor FROM ajustes`)).map((r) => [r.clave, r.valor]));
     const competencia = await todos(db, `SELECT * FROM competencia ORDER BY fecha DESC, relevancia LIMIT 100`);
-    return json({ ejecuciones, ajustes, competencia, apollo_api_configurada: !!env.APOLLO_API_KEY, ingesta_configurada: !!env.INGEST_TOKEN });
+    return json({ ejecuciones, ajustes, competencia, apollo_api_configurada: !!env.APOLLO_API_KEY, ingesta_configurada: !!env.INGEST_TOKEN, ia_configurada: !!env.ANTHROPIC_API_KEY });
   }
 
   // Respaldo completo (JSON UTF-8)
   if (ruta === '/exportar' && metodo === 'GET') {
-    const tablas = ['empresas', 'sedes', 'fuentes', 'contactos', 'mensajes', 'actividades', 'ejecuciones', 'competencia', 'ajustes', 'hallazgos', 'eventos_correo', 'oportunidades'];
+    const tablas = ['empresas', 'sedes', 'fuentes', 'contactos', 'mensajes', 'actividades', 'ejecuciones', 'competencia', 'ajustes', 'hallazgos', 'eventos_correo', 'oportunidades', 'campanas', 'plantillas', 'plantillas_versiones', 'agentes', 'ia_uso'];
     const out = { exportado: new Date().toISOString(), tablas: {} };
     for (const t of tablas) out.tablas[t] = await todos(db, `SELECT * FROM ${t}`);
     return new Response(JSON.stringify(out, null, 1), { headers: { ...JSON_HDR, ...SEGURIDAD, 'content-disposition': `attachment; filename="travex-respaldo-${out.exportado.slice(0, 10)}.json"` } });
@@ -504,8 +506,9 @@ export default {
   },
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === '/api/ingesta' && request.method === 'POST') {
+    if (url.pathname === '/api/ingesta' && (request.method === 'POST' || request.method === 'GET')) {
       if (!autenticarAgente(request, env)) return error('No autorizado', 401);
+      if (request.method === 'GET') return url.searchParams.has('config') ? configAgentes(url, env) : error('Usa ?config=<clave del agente> o ?config=pendientes');
       return ingesta(request, env);
     }
     const usuario = await autenticar(request, env);
