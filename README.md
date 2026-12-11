@@ -40,7 +40,7 @@ Herramienta diaria de Alejandro Gutiérrez (Onecard / Travex) para encontrar a q
 - Cloudflare Access deja pasar **solo** `POST /api/ingesta` (aplicación de Access «bypass» para esa ruta). Ahí el Worker exige `Authorization: Bearer <INGEST_TOKEN>` y responde 401 sin él. El resto del sitio sigue exigiendo el inicio de sesión de Alex.
 - El flujo «Desplegar» crea el token (64 caracteres hex) la primera vez, lo guarda como secreto del Worker y lo entrega una sola vez como artefacto privado `ingest-token` del run, con 1 día de retención. Nunca se imprime en los registros.
 - Para conservarlo, Alex lo copia a: (1) GitHub → Settings → Secrets → Actions → `INGEST_TOKEN` (así los despliegues siguientes pueden volver a probar la ingesta) y (2) el entorno donde corren las tareas programadas (en Claude: Project settings → Cloud environment → variable o secreto `INGEST_TOKEN`). En ese entorno también hay que permitir el dominio `travex-prospeccion.agutierrez-438.workers.dev` en la red.
-- Las tareas leen `$INGEST_TOKEN` del entorno y nunca lo escriben en su salida. Para rotarlo: `npx wrangler secret delete INGEST_TOKEN` y volver a lanzar «Desplegar».
+- Las tareas leen `$INGEST_TOKEN` del entorno y nunca lo escriben en su salida. La fuente de verdad es el secreto de GitHub `INGEST_TOKEN`: «Desplegar» con `sincronizar_token` lo pone en el Worker (limpio de espacios, comillas y prefijos). El Worker también tolera un «Bearer » o «INGEST_TOKEN=» pegado de más. Para rotarlo: cambiar el secreto de GitHub y del entorno de agentes, y lanzar «Desplegar» con `sincronizar_token`.
 - La ingesta es idempotente: repetir el mismo lote no duplica contactos (mismo correo, o misma empresa y nombre), correos (misma empresa y asunto), hallazgos (mismo día, tipo, empresa, título y producto), fuentes ni competencia. Cada llamada queda registrada en `ejecuciones`.
 - Prueba: Actions → Desplegar → `probar_ingesta` envía un lote dos veces a producción, verifica que no se duplique y borra los datos de prueba.
 
@@ -59,6 +59,9 @@ Herramienta diaria de Alejandro Gutiérrez (Onecard / Travex) para encontrar a q
      "siguiente_accion":"…","asunto":"…","cuerpo":"…"}],
    "competencia":[{"competidor":"Clara","hallazgo":"…","url":"…","relevancia":"media"}]}
   ```
+  - `competencia[]` (radar): campos `competidor` y `hallazgo` obligatorios; `url`, `fecha`, `relevancia`, `producto` opcionales, y también `empresa`, `titulo`, `sector`, `evidencia` (alta, media, indicio, historico) y `fuente`. Cada elemento va a la lista del radar (Agentes) **y** al tablero Hallazgos como `tipo: competencia`. Si no viene `empresa`, se toma del texto antes de «:» en `hallazgo` («Grupo Elementia: usa…»); si no hay, queda en `incidencias`. La evidencia se deduce del texto si no viene.
+  - `hallazgos[]`: `tipo` (`cliente_nuevo` o `competencia`), `empresa` y `titulo` obligatorios.
+  - Respuesta: `{"ok":true,"contactos_nuevos":n,"hallazgos_nuevos":n,"competencia_nuevos":n,"duplicados":n,"incidencias":[…]}`. Reenviar el mismo lote es seguro: todo cae en `duplicados`.
   Cada llamada queda en `ejecuciones` y se ve en Agentes. Si la plataforma no responde, el agente guarda el mismo JSON como respaldo.
 
 ## Desarrollo local
