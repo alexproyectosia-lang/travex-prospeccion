@@ -184,7 +184,7 @@ function tablaMensajes(filas) {
 
 // ---------- Vistas ----------
 const V = {};
-const MIGAS = { inicio: 'Inicio', pipeline: 'Pipeline', correos: 'Correos y borradores', cuentas: 'Cuentas', cuenta: 'Cuenta', hallazgos: 'Hallazgos diarios', panel: 'Panel comercial', agentes: 'Agentes e integraciones', importar: 'Importar', config: 'Configuración' };
+const MIGAS = { inicio: 'Inicio', pipeline: 'Pipeline', correos: 'Correos y borradores', cuentas: 'Cuentas', cuenta: 'Cuenta', hallazgos: 'Hallazgos diarios', panel: 'Panel comercial', analisis: 'Análisis de contactos', agentes: 'Agentes e integraciones', importar: 'Importar', config: 'Configuración' };
 
 V.inicio = async () => {
   const d = await api('/hoy');
@@ -484,6 +484,46 @@ V.panel = async (metrica) => {
   anchos();
 };
 
+// ---------- Análisis: KPIs de calidad de contactos por campaña ----------
+const ORIGENES = { apollo: ['Apollo', 'Revelado o importado desde Apollo'], agente: ['Agentes diarios', 'Encontrado por los agentes programados'], investigacion: ['Investigación', 'Investigación en hilos (BMV, sitios, prensa)'] };
+const ETQ_ESTADO = { apollo_verificado: 'Verificado Apollo', publicado_empresa: 'Publicado por la empresa', sin_verificar: 'Sin verificar', rebote: 'Rebote', buzon_generico: 'Buzón genérico', formulario: 'Formulario', sin_correo: 'Sin correo' };
+V.analisis = async (_, qs) => {
+  const d = await api('/analisis');
+  const prod = new URLSearchParams(qs || '').get('producto') || '';
+  const k = prod ? d.productos[prod] : d.total;
+  const barra = (t, n, max, tip = '') => `<div class="b" title="${esc(tip)}"><b>${esc(t)}</b><span class="pista"><i data-ancho="${max ? (n / max) * 100 : 0}"></i></span><em class="mut">${n}</em></div>`;
+  const kpi = (t, v, sub, color = '') => `<div class="tarjeta borde ${color}"><p class="titulo-sec">${esc(t)}</p><div class="cifra">${esc(v)}</div><div class="sub">${sub}</div></div>`;
+  const e = k.embudo; const b = k.bloqueos;
+  const filasProd = Object.entries(d.productos).map(([p, r]) => `<tr><td data-l="Campaña">${prodChip(p)}</td><td data-l="Cuentas con persona">${r.cuentas_con_persona} de ${r.cuentas} <span class="mut">(${r.pct_cuentas_con_persona}%)</span></td><td data-l="Contactos">${r.contactos}</td><td data-l="Validados"><b>${r.validados}</b> <span class="mut">(${r.pct_validados}%)</span></td><td data-l="Apollo">${r.origen.apollo}</td><td data-l="Agentes">${r.origen.agente}</td><td data-l="Investigación">${r.origen.investigacion}</td><td data-l="Listos">${r.embudo.listos}</td><td data-l="Enviados">${r.embudo.enviados}</td></tr>`).join('');
+  const dias = d.dias.filter((x) => !prod || x.producto === prod);
+  const porDia = {};
+  for (const x of dias) { const r = (porDia[x.dia] ||= { apollo: 0, agente: 0, investigacion: 0, validados: 0 }); r[x.origen] += x.n; r.validados += x.validados; }
+  const color = k.pct_validados >= 60 ? 'verde' : k.pct_validados >= 30 ? 'ambar' : 'rojo';
+  vista.innerHTML = `<div class="saludo"><div><h1>Análisis de contactos</h1><p>Calidad y origen de los contactos por campaña. Validado = correo verificado por Apollo o publicado por la propia empresa.</p></div></div>
+  <div class="pestanas">${[['', 'Todas'], ...Object.entries(PRODUCTOS).map(([x, [t]]) => [x, t])].map(([x, t]) => `<button type="button" data-aprod="${x}" class="${x === prod ? 'activo' : ''}">${x ? prodChip(x) : esc(t)}</button>`).join('')}</div>
+  <div class="fila4">
+    ${kpi('Contactos validados', `${k.pct_validados}%`, `${k.validados} de ${k.contactos} personas`, color)}
+    ${kpi('Orgánicos', `${k.pct_organicos}%`, `${k.origen.agente + k.origen.investigacion} orgánicos · ${k.origen.apollo} de Apollo`, 'teal')}
+    ${kpi('Cuentas con persona', `${k.pct_cuentas_con_persona}%`, `${k.cuentas_con_persona} de ${k.cuentas} cuentas`)}
+    ${kpi('Listos para escribir', e.listos, `${e.enviados} ya contactados · ${e.respondieron} respondieron`, 'verde')}
+  </div>
+  <div class="fila3">
+    <div class="tarjeta"><p class="titulo-sec">Origen de los contactos</p><div class="barras">${Object.entries(ORIGENES).map(([o, [t, tip]]) => barra(t, k.origen[o], k.contactos, tip)).join('')}</div>
+      <p class="sub mt8">Validados por origen: ${Object.entries(ORIGENES).map(([o, [t]]) => `${esc(t)} ${k.validados_por_origen[o]}/${k.origen[o]}`).join(' · ')}</p></div>
+    <div class="tarjeta embudo"><p class="titulo-sec">Embudo</p><div class="barras">${[['Con persona', e.con_persona], ['Validados', e.validados], ['Con borrador', e.con_borrador], ['Listos', e.listos], ['Enviados', e.enviados], ['Respondieron', e.respondieron]].map(([t, n]) => barra(t, n, e.con_persona)).join('')}</div></div>
+    <div class="tarjeta"><p class="titulo-sec">Qué frena los correos</p><div class="barras">${[['Sin correo', b.sin_correo, 'Persona con nombre pero sin correo: revelar en Apollo o buscar fuente pública'], ['Sin verificar', b.sin_verificar, 'Correo sin fuente confiable'], ['Rebote', b.rebote, 'El correo rebotó'], ['Sin borrador', b.validado_sin_borrador, 'Tiene correo validado pero aún no tiene borrador']].map(([t, n, tip]) => barra(t, n, k.contactos, tip)).join('')}</div>
+      <p class="sub mt8">${b.canalizacion} contactos son de canalización; cuentan como listos si su correo está validado.</p></div>
+  </div>
+  ${prod ? '' : `<div class="tarjeta"><p class="titulo-sec">Por campaña</p><div class="tabla-env responsive"><table><thead><tr><th>Campaña</th><th>Cuentas con persona</th><th>Contactos</th><th>Validados</th><th>Apollo</th><th>Agentes</th><th>Investigación</th><th>Listos</th><th>Enviados</th></tr></thead><tbody>${filasProd}</tbody></table></div></div>`}
+  <div class="fila2 sep-arriba">
+    <div class="tarjeta"><p class="titulo-sec">Calidad del correo</p><div class="barras">${Object.entries(ETQ_ESTADO).filter(([s]) => k.estados[s]).map(([s, t]) => barra(t, k.estados[s], k.contactos)).join('') || vacio('Sin contactos.')}</div></div>
+    <div class="tarjeta"><p class="titulo-sec">Contactos nuevos por día</p>${Object.keys(porDia).length ? `<div class="tabla-env"><table><thead><tr><th>Día</th><th>Apollo</th><th>Agentes</th><th>Investigación</th><th>Validados</th></tr></thead><tbody>${Object.entries(porDia).map(([dia, r]) => `<tr><td>${esc(fCorta(dia))}</td><td>${r.apollo}</td><td>${r.agente}</td><td>${r.investigacion}</td><td><b>${r.validados}</b></td></tr>`).join('')}</tbody></table></div>` : vacio('Sin contactos.')}</div>
+  </div>
+  <p class="mut mt8">Actualizado ${fecha(d.generado)} UTC. Sin IA: las cifras salen directo de la base.</p>`;
+  $$('[data-aprod]').forEach((x) => { x.onclick = () => { location.hash = x.dataset.aprod ? `analisis?producto=${x.dataset.aprod}` : 'analisis'; }; });
+  anchos();
+};
+
 const AVISO_GMAIL = { ok: 'Gmail conectado', cancelado: 'Conexión con Gmail cancelada', estado_invalido: 'La conexión expiró; inténtalo de nuevo', sin_token: 'Google no entregó acceso permanente; vuelve a conectar', cuenta_no_permitida: 'Solo se puede conectar agutierrez@onecard.mx' };
 V.agentes = async (_, qs) => {
   const gq = new URLSearchParams(qs || '').get('gmail'); if (gq) { aviso(AVISO_GMAIL[gq] || `Gmail: ${gq}`); history.replaceState(null, '', '#agentes'); }
@@ -702,6 +742,7 @@ async function router() {
     else if (v === 'agentes') await V.agentes(arg, qs);
     else if (v === 'pipeline') await V.pipeline(arg, qs);
     else if (v === 'config') await V.config(arg);
+    else if (v === 'analisis') await V.analisis(arg, qs);
     else if (V[v]) await V[v](arg);
     else await V.inicio();
   } catch (e) { vista.innerHTML = `<p class="vacio">No se pudo cargar: ${esc(e.message)}</p>`; }

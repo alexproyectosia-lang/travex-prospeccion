@@ -3,6 +3,7 @@ import { autenticar, autenticarAgente } from './auth.js';
 import { importarApollo } from './importar-apollo.js';
 import { gmailApi, gmailCron } from './gmail.js';
 import { configApi, configAgentes } from './configuracion.js';
+import { analisis } from './analisis.js';
 import { repararObjeto, repararTexto, textoSospechoso } from './texto.js';
 
 const JSON_HDR = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -392,6 +393,9 @@ async function api(request, env, usuario, url) {
     const met = METRICAS[m[1]];
     return json({ titulo: met.titulo, unidad: met.unidad, filas: await todos(db, met.sql) });
   }
+
+  // Análisis: KPIs de calidad de contactos por campaña
+  if (ruta === '/analisis' && metodo === 'GET') return json(await analisis(db));
 
   // Agentes e integraciones
   if (ruta === '/agentes' && metodo === 'GET') {
