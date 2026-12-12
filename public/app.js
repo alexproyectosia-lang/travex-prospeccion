@@ -32,6 +32,9 @@ const ETQ_ENVIO = { pendiente: ['Sin aprobar', ''], aprobado: ['Aprobado', 'pri'
 // Confirmación en la propia página (sin diálogos del navegador): segundo clic confirma.
 let confirmar = 0;
 function dobleClic(que) { if (Date.now() - confirmar < 4000) { confirmar = 0; return true; } confirmar = Date.now(); aviso(`Vuelve a pulsar para ${que}`); return false; }
+// Primer correo de Travex: el envío desde la plataforma adjunta la presentación y la infografía (src/gmail.js ADJUNTOS)
+const ADJUNTOS_TRAVEX = [['/adjuntos/Travex-One-Card-2026.pdf', 'Presentación (PDF)'], ['/adjuntos/Travex-integracion-ERP.jpg', 'Infografía API (JPG)']];
+const conAdjuntos = (m) => (m.producto || 'travex') === 'travex' && !Number(m.paso_secuencia || 0);
 const confirmarEnvio = (m) => dobleClic(`enviar a ${m.correo || 'el destinatario'}`);
 const PRODUCTOS = { travex: ['Travex', 'Gastos y viáticos', 'Finanzas, Tesorería y Contraloría'], despensa: ['Despensa', 'Onecard Despensa', 'RH y Compensaciones'], combustible: ['Combustible', 'Onecard Combustible', 'Flotilla, Operaciones y Compras'] };
 const prodChip = (p) => p ? `<span class="prod ${esc(p)}" title="${esc(PRODUCTOS[p]?.[1] || p)}">${esc(PRODUCTOS[p]?.[0] || p)}</span>` : '';
@@ -81,7 +84,8 @@ async function abrirMensaje(id, alGuardar) {
     <div class="mut">Estado del correo: ${m.email_estado ? chip(ETQ_EMAIL, m.email_estado) : '—'} · Fuente: ${fuente(m)}</div>
     <label>Asunto <div class="fila"><input name="asunto" class="crece" value="${esc(m.asunto)}"><button type="button" data-c="asunto">Copiar</button></div></label>
     <label>Cuerpo <textarea name="cuerpo">${esc(m.cuerpo)}</textarea></label>
-    <div class="fila"><button type="button" data-c="cuerpo">Copiar cuerpo</button><button type="button" data-c="todo">Copiar todo</button><a class="btn btn-sec" id="abrir-correo" href="#" target="_blank" rel="noopener noreferrer">Abrir en Gmail (onecard)</a></div>
+    <div class="fila"><button type="button" data-c="cuerpo">Copiar cuerpo</button><button type="button" data-c="todo">Copiar todo</button>${m.estado === 'borrador' ? `<button type="button" class="btn-pri" data-envio="borrador-gmail">${conAdjuntos(m) ? 'Crear borrador en Gmail con adjuntos' : 'Crear borrador en Gmail'}</button>` : ''}<a class="btn btn-sec" id="abrir-correo" href="#" target="_blank" rel="noopener noreferrer">${conAdjuntos(m) ? 'Abrir en Gmail (sin adjuntos)' : 'Abrir en Gmail (onecard)'}</a></div>
+    ${conAdjuntos(m) ? `<div class="tarjeta borde ambar"><p><b>Este correo lleva la presentación y la infografía.</b> Salen con «Crear borrador en Gmail con adjuntos» o con <b>Aprobar</b> → <b>Enviar ahora</b>. «Abrir en Gmail (sin adjuntos)» no puede adjuntar archivos; si lo usas, adjúntalos a mano: ${ADJUNTOS_TRAVEX.map(([r, n]) => `<a href="${r}" download>${n}</a>`).join(' · ')}. Al enviarlo desde Gmail, registra el estado como Enviado.</p></div>` : ''}
     <div class="fila">
       <label>Registrar estado <select name="estado">${Object.entries(ETQ_MSG).map(([k, [t]]) => `<option value="${k}" ${k === m.estado ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
       <label>Próximo seguimiento <input type="date" name="proximo_seguimiento" value="${esc((m.proximo_seguimiento || '').slice(0, 10))}"></label>
@@ -108,12 +112,15 @@ async function abrirMensaje(id, alGuardar) {
     const acc = b.dataset.envio; const body = {};
     if (acc === 'aprobar' && $('#prog', f)?.value) body.programado_para = new Date($('#prog', f).value).toISOString();
     if (acc === 'enviar' && !confirmarEnvio(m)) return;
+    // La pestaña se abre en el clic (si no, el navegador la bloquea) y luego se lleva al borrador
+    const pestana = acc === 'borrador-gmail' ? window.open('about:blank', '_blank') : null;
     try {
       const resp = await fetch(`/api/mensajes/${id}/${acc}`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json; charset=utf-8' }, body: JSON.stringify(body) });
       const r = await resp.json().catch(() => ({}));
       if (!resp.ok || r.error) throw new Error(r.error || `Error ${resp.status}`);
+      if (pestana && r.url) pestana.location.href = r.url;
       aviso(r.mensaje || 'Listo'); dlg.close(); alGuardar?.();
-    } catch (e) { aviso(e.message); }
+    } catch (e) { pestana?.close(); aviso(e.message); }
   });
   $('#guardar', f).onclick = async () => {
     const body = { destinatario: val('destinatario'), asunto: val('asunto'), cuerpo: val('cuerpo'), requiere_revision: val('requiere_revision') === '1' };
@@ -141,7 +148,7 @@ async function abrirContacto(id, recargar) {
       <div class="fila"><label class="campo">Producto${selProducto('c-prod', c.producto)}</label><label class="campo crece">Fecha<input type="date" id="c-fecha" value="${esc((c.siguiente_fecha || '').slice(0, 10))}"></label><label class="campo">Prioridad<input type="number" id="c-prio" min="0" max="100" value="${c.prioridad ?? ''}"></label></div>
       <div class="fila"><button type="button" class="btn-pri" id="c-guardar">Guardar</button>
         ${borrador ? `<button type="button" data-msg="${borrador.id}">Ver correo</button>` : ''}
-        ${borrador && c.email ? `<a class="btn btn-sec" href="${esc(mailto(c.email, borrador.asunto, borrador.cuerpo))}" target="_blank" rel="noopener noreferrer">Abrir en Gmail (onecard)</a>` : ''}</div></div>
+        ${borrador && c.email ? `<a class="btn btn-sec" href="${esc(mailto(c.email, borrador.asunto, borrador.cuerpo))}" target="_blank" rel="noopener noreferrer">${borrador.producto === 'despensa' || borrador.producto === 'combustible' || borrador.paso_secuencia ? 'Abrir en Gmail (onecard)' : 'Abrir en Gmail (sin adjuntos)'}</a>` : ''}</div></div>
     <div class="sec"><p class="titulo-sec">Datos y evidencia</p>
       <p><b>Relación con México:</b> ${esc(c.relacion_mexico || 'Sin confirmar')}<br><b>Fuente:</b> ${fuente(c)}${c.perfil_url ? `<br><a href="${esc(c.perfil_url)}" target="_blank" rel="noopener noreferrer">Perfil</a>` : ''}${c.creditos_apollo ? `<br><b>Créditos Apollo usados:</b> ${c.creditos_apollo}` : ''}</p>
       ${c.notas ? `<p class="mut">${esc(c.notas)}</p>` : ''}</div>

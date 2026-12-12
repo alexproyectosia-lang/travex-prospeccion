@@ -5,7 +5,8 @@
 //   se crean como borradores y también requieren aprobación.
 // - Cron (cada 15 min): envía lo aprobado y programado, detecta respuestas, respuestas automáticas y rebotes.
 
-const SCOPES = ['https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/gmail.readonly'];
+// gmail.compose: crear borradores en el Gmail de Alex con los adjuntos ya puestos (él los revisa y envía desde Gmail)
+const SCOPES = ['https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.compose'];
 const LIMITE_DIARIO = 30;              // tope de envíos por día (entregabilidad)
 // Días hábiles entre un toque y el siguiente: toques en los días 0, 3, 7 y 14 del primer correo (guía de correos 2026-12-10)
 const SEGUIMIENTO_DIAS = [3, 4, 7];
@@ -141,8 +142,8 @@ async function tokenAcceso(env) {
   await guardarAjuste(db, 'gmail_access', JSON.stringify({ token: t.access_token, exp: Date.now() + t.expires_in * 1000 }));
   return t.access_token;
 }
-async function gmailSubir(env, mime) {
-  const r = await fetch('https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=media', {
+async function gmailSubir(env, mime, destino = 'messages/send') {
+  const r = await fetch(`https://gmail.googleapis.com/upload/gmail/v1/users/me/${destino}?uploadType=media`, {
     method: 'POST', headers: { authorization: `Bearer ${await tokenAcceso(env)}`, 'content-type': 'message/rfc822' }, body: mime });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`Gmail ${r.status}: ${d.error?.message || 'error'}`);
@@ -357,10 +358,30 @@ export async function gmailApi(request, env, usuario, ruta) {
     for (const k of ['gmail_refresh', 'gmail_access', 'gmail_cuenta', 'gmail_conectado_en', 'gmail_estado']) await guardarAjuste(db, k, null);
     return json({ ok: true });
   }
-  if ((m = ruta.match(/^\/mensajes\/(\d+)\/(aprobar|enviar|cancelar)$/)) && metodo === 'POST') {
+  if ((m = ruta.match(/^\/mensajes\/(\d+)\/(aprobar|enviar|cancelar|borrador-gmail)$/)) && metodo === 'POST') {
     const id = Number(m[1]); const accion = m[2];
     const msg = await db.prepare(`SELECT * FROM mensajes WHERE id = ?`).bind(id).first();
     if (!msg) return err('El mensaje no existe', 404);
+    if (accion === 'borrador-gmail') {
+      // No envía nada: deja el correo como borrador en el Gmail de Alex, con los adjuntos de la campaña si es el primer correo.
+      if (!configurado || !(await leerAjuste(db, 'gmail_refresh'))) return err('Primero conecta Gmail', 409);
+      if (['enviado', 'enviando'].includes(msg.envio_estado) || msg.estado !== 'borrador') return err('Este correo ya se envió');
+      const c = msg.contacto_id ? await db.prepare(`SELECT email FROM contactos WHERE id = ?`).bind(msg.contacto_id).first() : null;
+      const para = msg.destinatario || c?.email;
+      if (!para) return err('El mensaje no tiene destinatario');
+      try {
+        const cuenta = await leerAjuste(db, 'gmail_cuenta');
+        const adjuntos = msg.paso_secuencia === 0 ? await cargarAdjuntos(env, msg.producto || 'travex') : [];
+        const d = await gmailSubir(env, mimeTexto({ de: cuenta, para, asunto: msg.asunto, cuerpo: msg.cuerpo, adjuntos }), 'drafts');
+        await db.prepare(`INSERT INTO actividades (empresa_id, contacto_id, mensaje_id, tipo, detalle, autor) VALUES (?,?,?,?,?,?)`)
+          .bind(msg.empresa_id, msg.contacto_id, id, 'borrador_gmail', `Borrador creado en Gmail para ${para}${adjuntos.length ? ` con ${adjuntos.length} adjuntos` : ''}. Al enviarlo desde Gmail, registra el estado como Enviado.`, usuario.email).run();
+        const url = `https://mail.google.com/mail/?authuser=${encodeURIComponent(cuenta || '')}#drafts?compose=${encodeURIComponent(d.message?.id || '')}`;
+        return json({ ok: true, url, adjuntos: adjuntos.length, mensaje: `Borrador creado en Gmail${adjuntos.length ? ' con la presentación y la infografía' : ''}. Al enviarlo, marca este correo como Enviado.` });
+      } catch (e) {
+        if (/insufficient|scope|403/i.test(e.message)) return err('Gmail necesita un permiso nuevo para crear borradores: desconecta y vuelve a conectar Gmail (una sola vez).', 409);
+        return err(e.message, 409);
+      }
+    }
     let b = {}; try { b = await request.json(); } catch { /* sin cuerpo */ }
     if (accion === 'aprobar') {
       if (['enviado', 'enviando'].includes(msg.envio_estado)) return err('El mensaje ya se envió');
