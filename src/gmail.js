@@ -14,20 +14,55 @@ const err = (msg, status = 400) => json({ ok: false, error: msg }, status);
 const ahoraSQL = (d = new Date()) => d.toISOString().slice(0, 19).replace('T', ' ');
 
 // ---------------- utilidades puras (probadas en test/gmail.test.mjs) ----------------
-const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64url = (bytes) => bytesB64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const utf8b64 = (s) => { const b = new TextEncoder().encode(s); let bin = ''; for (const x of b) bin += String.fromCharCode(x); return btoa(bin); };
 export const encabezadoUTF8 = (s) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${utf8b64(s)}?=`);
 
-// Construye un mensaje MIME (texto plano UTF-8) y lo devuelve en base64url para la API de Gmail.
-export function construirMIME({ de, para, asunto, cuerpo, enRespuestaA, referencias }) {
-  const lineas = [
-    `From: ${de}`, `To: ${para}`, `Subject: ${encabezadoUTF8(asunto)}`, 'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: base64',
-  ];
+// Base64 por bloques (los adjuntos pesan MB: String.fromCharCode(...bytes) desbordaría la pila)
+export const bytesB64 = (bytes) => { let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(bin); };
+const lineas76 = (b64) => b64.replace(/.{1,76}/g, '$&\r\n');
+
+// Adjuntos fijos por campaña: solo van en el primer correo (paso 0); los seguimientos van en el mismo hilo sin adjuntos.
+// Decisión de Alex (2026-12-12): presentación + infografía de la API en cada primer correo de Travex.
+export const ADJUNTOS = {
+  travex: [
+    { ruta: '/adjuntos/Travex-One-Card-2026.pdf', nombre: 'Travex-One-Card-2026.pdf', tipo: 'application/pdf' },
+    { ruta: '/adjuntos/Travex-integracion-ERP.jpg', nombre: 'Travex-integracion-ERP.jpg', tipo: 'image/jpeg' },
+  ],
+};
+
+// Mensaje MIME como texto (RFC 822). Texto plano UTF-8; con adjuntos, multipart/mixed.
+export function mimeTexto({ de, para, asunto, cuerpo, enRespuestaA, referencias, adjuntos = [] }) {
+  const lineas = [`From: ${de}`, `To: ${para}`, `Subject: ${encabezadoUTF8(asunto)}`, 'MIME-Version: 1.0'];
   if (enRespuestaA) lineas.push(`In-Reply-To: ${enRespuestaA}`, `References: ${referencias || enRespuestaA}`);
-  const cuerpoB64 = utf8b64(String(cuerpo).replace(/\r?\n/g, '\r\n')).replace(/.{1,76}/g, '$&\r\n');
-  const raw = `${lineas.join('\r\n')}\r\n\r\n${cuerpoB64}`;
-  return b64url(new TextEncoder().encode(raw));
+  const cuerpoB64 = lineas76(utf8b64(String(cuerpo).replace(/\r?\n/g, '\r\n')));
+  const texto = ['Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: base64'];
+  if (!adjuntos.length) return `${[...lineas, ...texto].join('\r\n')}\r\n\r\n${cuerpoB64}`;
+  const limite = `travex_${crypto.randomUUID().replace(/-/g, '')}`;
+  const partes = [`--${limite}\r\n${texto.join('\r\n')}\r\n\r\n${cuerpoB64}`];
+  for (const a of adjuntos) {
+    const n = encabezadoUTF8(a.nombre);
+    partes.push(`--${limite}\r\nContent-Type: ${a.tipo}; name="${n}"\r\nContent-Disposition: attachment; filename="${n}"\r\nContent-Transfer-Encoding: base64\r\n\r\n${lineas76(bytesB64(a.bytes))}`);
+  }
+  lineas.push(`Content-Type: multipart/mixed; boundary="${limite}"`);
+  return `${lineas.join('\r\n')}\r\n\r\n${partes.join('\r\n')}\r\n--${limite}--\r\n`;
+}
+
+// El mismo mensaje en base64url para messages/send (JSON, permite threadId).
+export function construirMIME(opciones) {
+  return b64url(new TextEncoder().encode(mimeTexto(opciones)));
+}
+
+// Lee los adjuntos de la campaña desde los archivos estáticos del Worker (public/adjuntos).
+async function cargarAdjuntos(env, producto) {
+  const lista = ADJUNTOS[producto] || [];
+  const out = [];
+  for (const a of lista) {
+    const r = await env.ASSETS.fetch(new Request(`https://adjuntos.travex${a.ruta}`));
+    if (!r.ok) throw new Error(`No se encontró el adjunto ${a.nombre} (${r.status}); no se envía sin él`);
+    out.push({ ...a, bytes: new Uint8Array(await r.arrayBuffer()) });
+  }
+  return out;
 }
 
 const hdr = (msg, nombre) => (msg.payload?.headers || []).find((h) => h.name.toLowerCase() === nombre.toLowerCase())?.value || '';
@@ -106,6 +141,14 @@ async function tokenAcceso(env) {
   await guardarAjuste(db, 'gmail_access', JSON.stringify({ token: t.access_token, exp: Date.now() + t.expires_in * 1000 }));
   return t.access_token;
 }
+async function gmailSubir(env, mime) {
+  const r = await fetch('https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=media', {
+    method: 'POST', headers: { authorization: `Bearer ${await tokenAcceso(env)}`, 'content-type': 'message/rfc822' }, body: mime });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`Gmail ${r.status}: ${d.error?.message || 'error'}`);
+  return d;
+}
+
 async function gmail(env, ruta, opts = {}) {
   const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/${ruta}`, { ...opts, headers: { authorization: `Bearer ${await tokenAcceso(env)}`, 'content-type': 'application/json', ...(opts.headers || {}) } });
   const d = await r.json().catch(() => ({}));
@@ -146,8 +189,11 @@ async function enviarMensaje(env, id, autor) {
       const original = hilo.messages?.[0] ? hdr(hilo.messages[0], 'Subject') : null;
       if (original) asunto = /^re:/i.test(original) ? original : `Re: ${original}`;
     }
-    const raw = construirMIME({ de: cuenta, para, asunto, cuerpo: m.cuerpo, enRespuestaA });
-    const r = await gmail(env, 'messages/send', { method: 'POST', body: JSON.stringify(m.gmail_thread_id ? { raw, threadId: m.gmail_thread_id } : { raw }) });
+    // Primer correo de una campaña con adjuntos: se sube como message/rfc822 (sin doble base64; hasta 35 MB)
+    const adjuntos = m.paso_secuencia === 0 && !m.gmail_thread_id ? await cargarAdjuntos(env, m.producto || 'travex') : [];
+    const r = adjuntos.length
+      ? await gmailSubir(env, mimeTexto({ de: cuenta, para, asunto, cuerpo: m.cuerpo, adjuntos }))
+      : await gmail(env, 'messages/send', { method: 'POST', body: JSON.stringify((raw => (m.gmail_thread_id ? { raw, threadId: m.gmail_thread_id } : { raw }))(construirMIME({ de: cuenta, para, asunto, cuerpo: m.cuerpo, enRespuestaA }))) });
     const fecha = ahoraSQL();
     const sig = fechaSeguimiento(fecha, m.paso_secuencia);
     await db.batch([
@@ -155,7 +201,7 @@ async function enviarMensaje(env, id, autor) {
       db.prepare(`INSERT INTO eventos_correo (proveedor, tipo, mensaje_id, gmail_message_id, gmail_thread_id, remitente, asunto) VALUES ('gmail','enviado',?,?,?,?,?)`).bind(id, r.id, r.threadId, cuenta, asunto),
       db.prepare(`UPDATE contactos SET pipeline = CASE WHEN pipeline IN ('investigar','por_contactar') THEN 'enviado' ELSE pipeline END, ultima_interaccion=?, actualizado=datetime('now') WHERE id=?`).bind(fecha, m.cid ?? -1),
       db.prepare(`UPDATE empresas SET etapa='contactado', actualizado=datetime('now') WHERE id=? AND etapa IN ('investigacion','listo')`).bind(m.empresa_id),
-      db.prepare(`INSERT INTO actividades (empresa_id, contacto_id, mensaje_id, tipo, detalle, autor) VALUES (?,?,?,?,?,?)`).bind(m.empresa_id, m.cid, id, 'envio_gmail', `Enviado por Gmail a ${para}: «${asunto}»${m.paso_secuencia ? ` (seguimiento ${m.paso_secuencia})` : ''}`, autor),
+      db.prepare(`INSERT INTO actividades (empresa_id, contacto_id, mensaje_id, tipo, detalle, autor) VALUES (?,?,?,?,?,?)`).bind(m.empresa_id, m.cid, id, 'envio_gmail', `Enviado por Gmail a ${para}: «${asunto}»${m.paso_secuencia ? ` (seguimiento ${m.paso_secuencia})` : ''}${adjuntos.length ? ` con adjuntos: ${adjuntos.map((a) => a.nombre).join(', ')}` : ''}`, autor),
     ]);
     return { id, gmail_message_id: r.id, gmail_thread_id: r.threadId, proximo_seguimiento: sig };
   } catch (e) {
@@ -203,19 +249,27 @@ async function revisarHilos(env) {
   return { hilos: hilos.length, nuevos };
 }
 
-// Texto de cada toque de seguimiento (mismo hilo, 50 palabras o menos, sin «solo doy seguimiento»).
-// Redacción neutra (sin tú/usted) para que sirva igual con gerentes y directores; Alex lo revisa antes de aprobar.
-export function textoSeguimiento(paso, { nombre, empresa } = {}) {
+// Texto de cada toque de seguimiento (mismo hilo, sin adjuntos). Versión v4 aprobada por Alex (2026-12-12).
+// Toques 1, 2 y 3 = días 3, 7 y 14. Dos variantes: decisor y canalización (Relación con Inversionistas,
+// Dirección General o rol 'canalizacion'), a quien solo se le pide el contacto correcto.
+export const FIRMA = 'Alejandro Gutiérrez\nDirector Comercial\nOne Card · Travex\n811 619 4806 · agutierrez@onecard.mx';
+export const esCanalizacion = ({ rol, cargo } = {}) => rol === 'canalizacion' || /inversionistas|director(a)? general|direcci[oó]n general/i.test(String(cargo || ''));
+export function textoSeguimiento(paso, { nombre, empresa, canalizacion = false } = {}) {
   const pila = String(nombre || '').trim().split(/\s+/)[0];
   const saludo = pila ? `Hola, ${pila}:` : 'Hola:';
   const emp = String(empresa || '').trim() || 'su empresa';
-  const firma = 'Alejandro Gutiérrez\nDirector Comercial, Travex · Onecard';
-  const cuerpos = {
-    1: `Para hacerlo concreto: un ingeniero paga el hotel, le toma foto al ticket al salir y Travex recupera el CFDI. La factura queda ligada al cargo y entra al ERP ya conciliada. Nadie persigue tickets en el cierre.\n\n¿Lo vemos con un caso real en 15 minutos?`,
-    2: `Una pregunta que suele abrir los ojos: ¿cuántos cargos o anticipos de ${emp} cerraron el mes pasado sin CFDI? Ese gasto hoy no se deduce, y es justo el que Travex recupera desde la foto del ticket.\n\nSi sirve, mando un ejemplo de cómo queda conciliado en el ERP.`,
-    3: `Cierro el tema por ahora. Si los viáticos y la conciliación de tarjetas en ${emp} los ve otra persona, con su nombre me basta para escribirle.`,
+  const decisor = {
+    1: 'Un punto que suele cambiar la conversación: la vinculación del CFDI con la transacción es un proceso patentado de Travex. No depende de que el colaborador se acuerde de pedir la factura; con la foto basta.\n\n¿Quién en su equipo revisa hoy los gastos que llegan sin comprobante?',
+    2: `Si ${emp} ya tiene tarjetas corporativas con su banco, no hay que cambiarlas. Travex funciona con tarjetas One Card o con las que ya usan, y a cada una le agrega su buzón fiscal, candados por política y la conciliación automática con su ERP.\n\n¿Hoy cómo comprueban los viáticos: con tarjeta, con anticipo o con reembolso?`,
+    3: `No quiero saturar su bandeja. Si la comprobación de viáticos en ${emp} la lleva otra persona, con su nombre me basta para escribirle. Y si el tema regresa a la mesa con el cierre del año, aquí sigo.`,
   };
-  return cuerpos[paso] ? `${saludo}\n\n${cuerpos[paso]}\n\n${firma}` : null;
+  const canal = {
+    1: `Retomo mi correo anterior. Solo busco el nombre de quien lleva viáticos y comprobación de gastos en ${emp}.\n\n¿Me ayuda con ese contacto?`,
+    2: 'Si le resulta más fácil, puede reenviar este hilo a Contraloría o a Cuentas por pagar. En dos líneas: recuperamos el CFDI desde la foto del ticket y lo entregamos conciliado a su ERP. No necesita más contexto.\n\nMuchas gracias.',
+    3: `Le agradezco el tiempo y no vuelvo a insistir. Si en algún momento ${emp} revisa cómo comprueba sus viáticos, aquí estoy.`,
+  };
+  const cuerpos = canalizacion ? canal : decisor;
+  return cuerpos[paso] ? `${saludo}\n\n${cuerpos[paso]}\n\n${FIRMA}` : null;
 }
 
 // Crea borradores de seguimiento cuando vence el plazo (requieren aprobación de Alex; no se envían solos)
@@ -227,8 +281,8 @@ async function crearSeguimientos(env) {
   const conProducto = 'producto' in (vencidos[0] || {});
   for (const m of vencidos) {
     const paso = m.paso_secuencia + 1;
-    const datos = await db.prepare(`SELECT c.nombre AS persona, e.nombre AS empresa FROM empresas e LEFT JOIN contactos c ON c.id = ? WHERE e.id = ?`).bind(m.contacto_id ?? -1, m.empresa_id).first();
-    const cuerpo = textoSeguimiento(paso, { nombre: datos?.persona, empresa: datos?.empresa });
+    const datos = await db.prepare(`SELECT c.nombre AS persona, c.cargo, c.rol, e.nombre AS empresa FROM empresas e LEFT JOIN contactos c ON c.id = ? WHERE e.id = ?`).bind(m.contacto_id ?? -1, m.empresa_id).first();
+    const cuerpo = textoSeguimiento(paso, { nombre: datos?.persona, empresa: datos?.empresa, canalizacion: esCanalizacion(datos || {}) });
     await db.batch([
       db.prepare(`INSERT INTO mensajes (empresa_id, contacto_id, destinatario, asunto, cuerpo, estado, envio_estado, canal, gmail_thread_id, paso_secuencia, requiere_revision${conProducto ? ', producto' : ''}) VALUES (?,?,?,?,?,'borrador','pendiente','gmail',?,?,1${conProducto ? ',?' : ''})`)
         .bind(m.empresa_id, m.contacto_id, m.destinatario, `Re: ${m.asunto.replace(/^re:\s*/i, '')}`, cuerpo, m.gmail_thread_id, paso, ...(conProducto ? [m.producto || 'travex'] : [])),
