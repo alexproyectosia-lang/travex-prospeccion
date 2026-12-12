@@ -1,0 +1,33 @@
+# Consulta de solo lectura (KPIs de contactos). No despliega ni migra.
+name: Consulta KPIs (solo lectura)
+on:
+  push:
+    branches: [claude/project-thread-b5divs]
+    paths: [.github/workflows/kpis-consulta.yml]
+jobs:
+  consulta:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - name: Base
+        run: |
+          id=$(npx wrangler d1 list --json | node -e 'const a=JSON.parse(require("fs").readFileSync(0));console.log(a.find(d=>d.name==="travex").uuid)')
+          sed -i "s/PENDIENTE-crear-con-wrangler-d1-create/$id/" wrangler.jsonc
+      - name: Consultas
+        run: |
+          q() { echo "=== $1"; npx wrangler d1 execute travex --remote --json --command "$2" | node -e 'const r=JSON.parse(require("fs").readFileSync(0));for(const x of r)for(const row of x.results)console.log(JSON.stringify(row))'; }
+          ORIGEN="CASE WHEN c.apollo_id IS NOT NULL OR c.creditos_apollo>0 OR c.email_estado='apollo_verificado' OR f.tipo='apollo' THEN 'apollo' WHEN EXISTS (SELECT 1 FROM actividades a WHERE a.contacto_id=c.id AND a.tipo='agente') OR e.lote LIKE 'Agente %' THEN 'agente' ELSE 'manual' END"
+          q contactos_por_producto_origen_estado "SELECT c.producto, $ORIGEN AS origen, c.email_estado, COUNT(*) n, SUM(c.email IS NOT NULL AND c.email<>'') con_email FROM contactos c JOIN empresas e ON e.id=c.empresa_id LEFT JOIN fuentes f ON f.id=c.fuente_id GROUP BY 1,2,3 ORDER BY 1,2,3"
+          q oportunidades "SELECT producto, eje, COUNT(*) n, SUM(EXISTS(SELECT 1 FROM contactos c WHERE c.empresa_id=o.empresa_id AND c.producto=o.producto AND c.nombre IS NOT NULL)) con_persona FROM oportunidades o GROUP BY 1,2"
+          q mensajes "SELECT producto, paso_secuencia, estado, envio_estado, COUNT(*) n, SUM(contacto_id IS NULL) sin_contacto FROM mensajes GROUP BY 1,2,3,4 ORDER BY 1,2"
+          q listos "SELECT producto, COUNT(*) n FROM v_listos GROUP BY 1"
+          q mensajes_no_travex "SELECT m.id, m.producto, e.nombre empresa, m.estado, m.envio_estado, m.paso_secuencia, m.aprobado_en, m.destinatario, c.nombre, c.cargo, c.email, c.email_estado, c.rol, c.baja, c.fuente_id, length(c.relacion_mexico) relmx, COALESCE(c.siguiente_accion, e.siguiente_accion) sig, c.pipeline, c.producto cprod, substr(m.asunto,1,60) asunto, instr(m.cuerpo,'Travex')>0 menciona_travex FROM mensajes m JOIN empresas e ON e.id=m.empresa_id LEFT JOIN contactos c ON c.id=m.contacto_id WHERE m.producto<>'travex' OR c.producto<>'travex'"
+          q contactos_no_travex "SELECT c.id, c.producto, e.nombre empresa, c.nombre, c.cargo, c.email, c.email_estado, c.rol, c.pipeline, c.fuente_id, f.tipo ftipo, e.lote, (SELECT COUNT(*) FROM mensajes m WHERE m.contacto_id=c.id) msgs FROM contactos c JOIN empresas e ON e.id=c.empresa_id LEFT JOIN fuentes f ON f.id=c.fuente_id WHERE c.producto<>'travex' ORDER BY c.producto, e.nombre"
+          q ejecuciones "SELECT agente, estado, substr(inicio,1,16) inicio, resultados, substr(resumen,1,80) resumen FROM ejecuciones ORDER BY id DESC LIMIT 25"
