@@ -43,7 +43,9 @@ assert.equal(enviados.length, 0); assert.equal((await one(`SELECT envio_estado F
 // Sin aprobar no se envía
 assert.equal((await call(`/mensajes/${mid}/enviar`, 'POST')).s, 409); assert.equal(enviados.length, 0);
 assert.equal((await call(`/mensajes/${mid}/aprobar`, 'POST')).d.mensaje.envio_estado, 'aprobado');
-const env1 = await call(`/mensajes/${mid}/enviar`, 'POST'); assert.equal(env1.s, 200, JSON.stringify(env1.d)); assert.equal(enviados.length, 1);
+// Tres clics seguidos en «Enviar ahora»: sale un solo correo
+const clics = await Promise.all([1, 2, 3].map(() => call(`/mensajes/${mid}/enviar`, 'POST')));
+const env1 = clics.find((x) => x.s === 200); assert.ok(env1, JSON.stringify(clics.map((x) => x.d))); assert.equal(clics.filter((x) => x.s === 200).length, 1, 'solo un envío'); assert.equal(enviados.length, 1);
 assert.equal(enviados[0].adjuntos, 2, 'primer correo Travex con PDF e infografía');
 let m = await one(`SELECT * FROM mensajes WHERE id=?`, mid); assert.equal(m.estado, 'enviado'); assert.equal(m.gmail_thread_id, 'hilo1'); assert.ok(m.proximo_seguimiento);
 assert.equal((await one(`SELECT pipeline FROM contactos WHERE id=?`, ct)).pipeline, 'enviado');

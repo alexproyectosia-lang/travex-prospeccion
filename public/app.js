@@ -35,7 +35,6 @@ function dobleClic(que) { if (Date.now() - confirmar < 4000) { confirmar = 0; re
 // Primer correo de Travex: el envío desde la plataforma adjunta la presentación y la infografía (src/gmail.js ADJUNTOS)
 const ADJUNTOS_TRAVEX = [['/adjuntos/Travex-One-Card-2026.pdf', 'Presentación (PDF)'], ['/adjuntos/Travex-integracion-ERP.jpg', 'Infografía API (JPG)']];
 const conAdjuntos = (m) => (m.producto || 'travex') === 'travex' && !Number(m.paso_secuencia || 0);
-const confirmarEnvio = (m) => dobleClic(`enviar a ${m.correo || 'el destinatario'}`);
 const PRODUCTOS = { travex: ['Travex', 'Gastos y viáticos', 'Finanzas, Tesorería y Contraloría'], despensa: ['Despensa', 'Onecard Despensa', 'RH y Compensaciones'], combustible: ['Combustible', 'Onecard Combustible', 'Flotilla, Operaciones y Compras'] };
 const prodChip = (p) => p ? `<span class="prod ${esc(p)}" title="${esc(PRODUCTOS[p]?.[1] || p)}">${esc(PRODUCTOS[p]?.[0] || p)}</span>` : '';
 const ejeChip = (e, comp) => e === 'competencia' ? `<span class="eje comp" title="Cliente de la competencia${comp ? ': ' + esc(comp) : ''}">Competencia${comp ? ' · ' + esc(comp) : ''}</span>` : `<span class="eje nuevo" title="Cliente nuevo">Nuevo</span>`;
@@ -110,8 +109,17 @@ async function abrirMensaje(id, alGuardar) {
   });
   $$('[data-envio]', f).forEach((b) => b.onclick = async () => {
     const acc = b.dataset.envio; const body = {};
+    if (b.disabled) return;
     if (acc === 'aprobar' && $('#prog', f)?.value) body.programado_para = new Date($('#prog', f).value).toISOString();
-    if (acc === 'enviar' && !confirmarEnvio(m)) return;
+    // Enviar: el primer clic pide confirmar en el mismo botón; el segundo envía y el botón queda bloqueado
+    if (acc === 'enviar' && b.dataset.confirmar !== '1') {
+      b.dataset.confirmar = '1'; b.textContent = `Confirmar envío a ${m.correo || 'el destinatario'}`;
+      setTimeout(() => { if (!b.disabled) { b.dataset.confirmar = ''; b.textContent = 'Enviar ahora'; } }, 6000);
+      return;
+    }
+    const texto = acc === 'enviar' ? 'Enviar ahora' : b.textContent;
+    $$('[data-envio]', f).forEach((x) => { x.disabled = true; });
+    b.textContent = { enviar: 'Enviando… (con adjuntos tarda unos segundos)', aprobar: 'Aprobando…', 'borrador-gmail': 'Creando borrador…', cancelar: 'Cancelando…' }[acc] || 'Procesando…';
     // La pestaña se abre en el clic (si no, el navegador la bloquea) y luego se lleva al borrador
     const pestana = acc === 'borrador-gmail' ? window.open('about:blank', '_blank') : null;
     try {
@@ -120,7 +128,7 @@ async function abrirMensaje(id, alGuardar) {
       if (!resp.ok || r.error) throw new Error(r.error || `Error ${resp.status}`);
       if (pestana && r.url) pestana.location.href = r.url;
       aviso(r.mensaje || 'Listo'); dlg.close(); alGuardar?.();
-    } catch (e) { pestana?.close(); aviso(e.message); }
+    } catch (e) { pestana?.close(); aviso(e.message); $$('[data-envio]', f).forEach((x) => { x.disabled = false; }); b.textContent = texto; b.dataset.confirmar = ''; }
   });
   $('#guardar', f).onclick = async () => {
     const body = { destinatario: val('destinatario'), asunto: val('asunto'), cuerpo: val('cuerpo'), requiere_revision: val('requiere_revision') === '1' };

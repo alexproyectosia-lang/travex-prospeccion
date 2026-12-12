@@ -179,7 +179,11 @@ async function enviarMensaje(env, id, autor) {
     const resp = await db.prepare(`SELECT 1 FROM eventos_correo WHERE gmail_thread_id = ? AND tipo IN ('respuesta','respuesta_automatica','rebote','baja') AND tipo <> 'respuesta_automatica'`).bind(m.gmail_thread_id).first();
     if (resp) { await db.prepare(`UPDATE mensajes SET envio_estado='cancelado', error_envio='Cancelado: ya hubo respuesta en el hilo', actualizado=datetime('now') WHERE id=?`).bind(id).run(); throw new Error('Ya hubo respuesta en el hilo: seguimiento cancelado'); }
   }
-  await db.prepare(`UPDATE mensajes SET envio_estado='enviando', actualizado=datetime('now') WHERE id=?`).bind(id).run();
+  // Toma el envío de forma atómica: si otro clic o el cron ya lo está enviando, este no sale (evita correos duplicados).
+  // Un 'enviando' de más de 10 minutos se considera atorado y se puede reintentar.
+  const toma = await db.prepare(`UPDATE mensajes SET envio_estado='enviando', actualizado=datetime('now') WHERE id=? AND gmail_message_id IS NULL
+    AND (envio_estado NOT IN ('enviando','enviado','cancelado') OR (envio_estado='enviando' AND actualizado < datetime('now','-10 minutes')))`).bind(id).run();
+  if (!toma.meta?.changes) throw new Error('Este correo ya se está enviando o ya salió; no se manda dos veces');
   try {
     const cuenta = await leerAjuste(db, 'gmail_cuenta');
     let enRespuestaA = null; let asunto = m.asunto;
