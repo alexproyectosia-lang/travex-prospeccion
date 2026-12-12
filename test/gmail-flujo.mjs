@@ -3,7 +3,10 @@ import { getPlatformProxy } from 'wrangler';
 import assert from 'node:assert/strict';
 const { gmailApi, gmailCron } = await import('../src/gmail.js');
 const { env: e0, dispose } = await getPlatformProxy({ configPath: 'wrangler.jsonc', persist: true });
-const env = { ...e0, GOOGLE_CLIENT_ID: 'cid', GOOGLE_CLIENT_SECRET: 'secreto-prueba', ALLOWED_EMAIL: 'agutierrez@onecard.mx' };
+import { readFile } from 'node:fs/promises';
+// Archivos estáticos (public/) como los sirve el binding ASSETS del Worker
+const ASSETS = { fetch: async (req) => { try { return new Response(await readFile(new URL('../public' + new URL(req.url).pathname, import.meta.url))); } catch { return new Response('no', { status: 404 }); } } };
+const env = { ...e0, ASSETS, GOOGLE_CLIENT_ID: 'cid', GOOGLE_CLIENT_SECRET: 'secreto-prueba', ALLOWED_EMAIL: 'agutierrez@onecard.mx' };
 const db = env.DB; const yo = { email: 'agutierrez@onecard.mx' };
 const one = async (s, ...a) => db.prepare(s).bind(...a).first();
 // Google simulado
@@ -14,6 +17,7 @@ globalThis.fetch = async (u, o = {}) => {
   const r = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json' } });
   if (u.startsWith('https://oauth2.googleapis.com/token')) { const p = new URLSearchParams(o.body); return r(p.get('grant_type') === 'authorization_code' ? { access_token: 'at', refresh_token: 'rt-secreto', expires_in: 3600 } : { access_token: 'at2', expires_in: 3600 }); }
   if (u.endsWith('/users/me/profile')) return r({ emailAddress: 'agutierrez@onecard.mx' });
+  if (u.includes('/upload/gmail/v1/users/me/messages/send')) { const mime = String(o.body); enviados.push({ mime, adjuntos: (mime.match(/Content-Disposition: attachment/g) || []).length }); return r({ id: `g${enviados.length}`, threadId: `hilo${enviados.length}` }); }
   if (u.endsWith('/messages/send')) { const b = JSON.parse(o.body); enviados.push(b); return r({ id: `g${enviados.length}`, threadId: b.threadId || 'hilo1' }); }
   if (u.includes('/threads/hilo2')) return r({ messages: hilo2 });
   if (u.includes('/threads/')) return r({ messages: hiloMsgs });
@@ -36,6 +40,7 @@ const mid = (await db.prepare(`INSERT INTO mensajes (empresa_id, contacto_id, as
 assert.equal((await call(`/mensajes/${mid}/enviar`, 'POST')).s, 409); assert.equal(enviados.length, 0);
 assert.equal((await call(`/mensajes/${mid}/aprobar`, 'POST')).d.mensaje.envio_estado, 'aprobado');
 const env1 = await call(`/mensajes/${mid}/enviar`, 'POST'); assert.equal(env1.s, 200, JSON.stringify(env1.d)); assert.equal(enviados.length, 1);
+assert.equal(enviados[0].adjuntos, 2, 'primer correo Travex con PDF e infografía');
 let m = await one(`SELECT * FROM mensajes WHERE id=?`, mid); assert.equal(m.estado, 'enviado'); assert.equal(m.gmail_thread_id, 'hilo1'); assert.ok(m.proximo_seguimiento);
 assert.equal((await one(`SELECT pipeline FROM contactos WHERE id=?`, ct)).pipeline, 'enviado');
 assert.equal((await call(`/mensajes/${mid}/enviar`, 'POST')).s, 409, 'no reenvía');
@@ -66,5 +71,6 @@ await gmailCron(env);
 const c2 = await one(`SELECT pipeline, email_estado FROM contactos WHERE id=?`, ct2); assert.equal(c2.pipeline, 'rebote'); assert.equal(c2.email_estado, 'rebote');
 // Desconectar
 await call('/gmail/desconectar', 'POST'); assert.equal((await call('/gmail/estado')).d.conectado, false);
-console.log('OK: conexión, aprobación obligatoria, envío, seguimiento como borrador, respuesta, rebote y desconexión');
+assert.match((await one(`SELECT cuerpo FROM mensajes WHERE id=?`, seg.id)).cuerpo, /811 619 4806/, 'seguimiento v4');
+console.log('OK: adjuntos en el primer correo, conexión, aprobación obligatoria, envío, seguimiento como borrador, respuesta, rebote y desconexión');
 await dispose();
