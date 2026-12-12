@@ -10,13 +10,14 @@ const env = { ...e0, ASSETS, GOOGLE_CLIENT_ID: 'cid', GOOGLE_CLIENT_SECRET: 'sec
 const db = env.DB; const yo = { email: 'agutierrez@onecard.mx' };
 const one = async (s, ...a) => db.prepare(s).bind(...a).first();
 // Google simulado
-const enviados = []; let hiloMsgs = []; let hilo2 = [];
+const enviados = []; const borradores = []; let hiloMsgs = []; let hilo2 = [];
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (u, o = {}) => {
   u = String(u);
   const r = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json' } });
   if (u.startsWith('https://oauth2.googleapis.com/token')) { const p = new URLSearchParams(o.body); return r(p.get('grant_type') === 'authorization_code' ? { access_token: 'at', refresh_token: 'rt-secreto', expires_in: 3600 } : { access_token: 'at2', expires_in: 3600 }); }
   if (u.endsWith('/users/me/profile')) return r({ emailAddress: 'agutierrez@onecard.mx' });
+  if (u.includes('/upload/gmail/v1/users/me/drafts')) { const mime = String(o.body); borradores.push((mime.match(/Content-Disposition: attachment/g) || []).length); return r({ id: 'd1', message: { id: 'm-borrador', threadId: 'h-borrador' } }); }
   if (u.includes('/upload/gmail/v1/users/me/messages/send')) { const mime = String(o.body); enviados.push({ mime, adjuntos: (mime.match(/Content-Disposition: attachment/g) || []).length }); return r({ id: `g${enviados.length}`, threadId: `hilo${enviados.length}` }); }
   if (u.endsWith('/messages/send')) { const b = JSON.parse(o.body); enviados.push(b); return r({ id: `g${enviados.length}`, threadId: b.threadId || 'hilo1' }); }
   if (u.includes('/threads/hilo2')) return r({ messages: hilo2 });
@@ -36,10 +37,15 @@ const guardado = (await one(`SELECT valor FROM ajustes WHERE clave='gmail_refres
 const emp = await one(`SELECT id FROM empresas LIMIT 1`);
 const ct = (await db.prepare(`INSERT INTO contactos (empresa_id, nombre, email, email_estado, pipeline) VALUES (?, 'Prueba Gmail', 'prueba@ejemplo.mx', 'apollo_verificado', 'por_contactar')`).bind(emp.id).run()).meta.last_row_id;
 const mid = (await db.prepare(`INSERT INTO mensajes (empresa_id, contacto_id, asunto, cuerpo) VALUES (?,?, 'Viáticos', 'Hola')`).bind(emp.id, ct).run()).meta.last_row_id;
+// Borrador en Gmail con adjuntos: no envía nada ni cambia el estado
+const bg = await call(`/mensajes/${mid}/borrador-gmail`, 'POST'); assert.equal(bg.s, 200, JSON.stringify(bg.d)); assert.deepEqual(borradores, [2]); assert.match(bg.d.url, /#drafts\?compose=m-borrador/);
+assert.equal(enviados.length, 0); assert.equal((await one(`SELECT envio_estado FROM mensajes WHERE id=?`, mid)).envio_estado, 'pendiente');
 // Sin aprobar no se envía
 assert.equal((await call(`/mensajes/${mid}/enviar`, 'POST')).s, 409); assert.equal(enviados.length, 0);
 assert.equal((await call(`/mensajes/${mid}/aprobar`, 'POST')).d.mensaje.envio_estado, 'aprobado');
-const env1 = await call(`/mensajes/${mid}/enviar`, 'POST'); assert.equal(env1.s, 200, JSON.stringify(env1.d)); assert.equal(enviados.length, 1);
+// Tres clics seguidos en «Enviar ahora»: sale un solo correo
+const clics = await Promise.all([1, 2, 3].map(() => call(`/mensajes/${mid}/enviar`, 'POST')));
+const env1 = clics.find((x) => x.s === 200); assert.ok(env1, JSON.stringify(clics.map((x) => x.d))); assert.equal(clics.filter((x) => x.s === 200).length, 1, 'solo un envío'); assert.equal(enviados.length, 1);
 assert.equal(enviados[0].adjuntos, 2, 'primer correo Travex con PDF e infografía');
 let m = await one(`SELECT * FROM mensajes WHERE id=?`, mid); assert.equal(m.estado, 'enviado'); assert.equal(m.gmail_thread_id, 'hilo1'); assert.ok(m.proximo_seguimiento);
 assert.equal((await one(`SELECT pipeline FROM contactos WHERE id=?`, ct)).pipeline, 'enviado');
